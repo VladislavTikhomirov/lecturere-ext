@@ -19,7 +19,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 });
 
 function collectLectureLinksWithTitles() {
-  const anchors = document.querySelectorAll("a[href]");
+  const anchors = document.querySelectorAll("<a[href]");
   const seen = new Set();
   const links = [];
 
