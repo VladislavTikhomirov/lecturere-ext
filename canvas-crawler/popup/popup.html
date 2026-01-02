@@ -13,10 +13,19 @@
     </style>
   </head>
   <body>
-    <h3>Canvas Crawler</h3>
-    <button id="crawlBtn">Get Lecture Links</button>
-    <button id="downloadBtn" disabled>Download JSON</button>
-    <ul id="linksList"></ul>
+    <h3>Lecturer</h3>
+    <details>
+      <summary>Files</summary>
+      <button id="crawlBtn">Crawl Webpage</button>
+      <button id="uploadBtn">Upload Files</button>
+    </details>
+    <input type="file" id="fileInput" hidden accept=".pdf,.pptx,.txt" />
+    
+    <hr>
+
+    <input type="text" id="queryInput" placeholder="Ask a question..." style="width: 95%;" />
+    <button id="queryBtn">Query</button>
+    <div id="answerDiv" style="margin-top: 10px; font-size: 13px; max-height: 150px; overflow-y: auto;"></div>
 
     <script src="popup.js"></script>
   </body>

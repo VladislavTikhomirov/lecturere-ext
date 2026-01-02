@@ -1,57 +1,70 @@
-let currentLinks = [];
-
 document.getElementById("crawlBtn").addEventListener("click", () => {
   chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
     chrome.runtime.sendMessage(
       { action: "crawlPage", tabId: tabs[0].id },
       (response) => {
-        const list = document.getElementById("linksList");
-        const downloadBtn = document.getElementById("downloadBtn");
-        list.innerHTML = "";
-
-        if (response && response.links && response.links.length > 0) {
-          currentLinks = response.links;
-          downloadBtn.disabled = false;
-
-          response.links.forEach(({ title, url }) => {
-            const li = document.createElement("li");
-            const span = document.createElement("span");
-            span.className = "title";
-            span.textContent = title;
-
-            const a = document.createElement("a");
-            a.href = url;
-            a.textContent = url;
-            a.target = "_blank";
-            a.className = "url";
-
-            li.appendChild(span);
-            li.appendChild(a);
-            list.appendChild(li);
-          });
-        } else {
-          list.innerHTML = "<li>No lecture files found.</li>";
-          currentLinks = [];
-          downloadBtn.disabled = true;
-        }
+        console.log("Crawling finished.", response);
+        alert("Crawling finished. Check the console for details.");
       }
     );
   });
 });
 
-document.getElementById("downloadBtn").addEventListener("click", () => {
-  if (currentLinks.length === 0) return;
+const fileInput = document.getElementById("fileInput");
 
-  const blob = new Blob(
-    [JSON.stringify({ files: currentLinks }, null, 2)],
-    { type: "application/json" }
-  );
-  const url = URL.createObjectURL(blob);
-  const filename = "canvas_links.json";
+document.getElementById("uploadBtn").addEventListener("click", () => {
+  fileInput.click();
+});
 
-  chrome.downloads.download({
-    url: url,
-    filename: filename,
-    saveAs: true
-  });
+fileInput.addEventListener("change", (event) => {
+  const file = event.target.files[0];
+  if (!file) {
+    return;
+  }
+
+  const formData = new FormData();
+  formData.append("file", file);
+
+  fetch("http://127.0.0.1:8000/uploadfile/", {
+    method: "POST",
+    body: formData,
+  })
+    .then((response) => response.json())
+    .then((data) => {
+      alert(`File uploaded successfully! Chunks created: ${data.chunk_count}`);
+      console.log(data);
+    })
+    .catch((error) => {
+      alert("Error uploading file. Make sure the backend server is running.");
+      console.error("Error:", error);
+    });
+});
+
+const queryInput = document.getElementById("queryInput");
+const queryBtn = document.getElementById("queryBtn");
+const answerDiv = document.getElementById("answerDiv");
+
+queryBtn.addEventListener("click", () => {
+  const query = queryInput.value;
+  if (!query) {
+    return;
+  }
+
+  answerDiv.innerText = "Thinking...";
+
+  fetch("http://127.0.0.1:8000/query/", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ query: query }),
+  })
+    .then((response) => response.text())
+    .then((data) => {
+      answerDiv.innerText = data;
+    })
+    .catch((error) => {
+      answerDiv.innerText = "Error getting answer. Make sure the backend server is running.";
+      console.error("Error:", error);
+    });
 });
