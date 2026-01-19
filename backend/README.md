@@ -21,5 +21,8 @@ This directory contains the Python-based backend for the Lecturer extension.
     kill -9 57243 57245 
 
   super c to kill whilst running.
+  
+    rm -rf backend/lance.db 
+
 
 The server will be running at `http://127.0.0.1:8000`.

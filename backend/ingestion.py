@@ -4,6 +4,7 @@ import os
 import nltk
 import lancedb
 from sentence_transformers import SentenceTransformer
+import shutil
 
 # Download the 'punkt' tokenizer if not already present
 try:
@@ -30,16 +31,17 @@ def embed_and_store(chunks: list[str]):
     embeddings = model.encode(chunks)
     data = [{"vector": e, "text": c} for e, c in zip(embeddings, chunks)]
 
-    db = lancedb.connect("backend/lance.db")
+    db_path = "backend/lance.db"
+    # Remove old database to ensure a clean state
+    if os.path.exists(db_path):
+        shutil.rmtree(db_path)
+        print(f"Removed existing database at {db_path}")
+
+    db = lancedb.connect(db_path)
     table_name = "documents"
 
-    if table_name not in db.table_names():
-        # Table does not exist, create it
-        db.create_table(table_name, data=data)
-    else:
-        # Table exists, open it and add data
-        table = db.open_table(table_name)
-        table.add(data)
+    print(f"Creating new table '{table_name}' in {db_path} with {len(data)} chunks.")
+    db.create_table(table_name, data=data)
 
 
 def process_file(file_path: str) -> int:

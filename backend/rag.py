@@ -3,7 +3,7 @@ from sentence_transformers import SentenceTransformer
 import ollama
 import time
 
-def get_llm_response(query: str, search_results: list[dict]):
+def get_llm_response(query: str, search_results: list[dict]) -> str:
     """
     Generates a response from the LLM based on the query and search results.
     """
@@ -20,15 +20,15 @@ Question: {query}
 
 Helpful Answer:"""
 
-    print(f"[{time.time()}] Generating response from Ollama...")
-    response = ollama.chat(
+    print(f"[{time.time()}] Generating response from Ollama using 'generate' method...")
+    response = ollama.generate(
         model='gemma3:4b',
-        messages=[{'role': 'user', 'content': prompt}],
+        prompt=prompt,
         stream=True
     )
     
     for chunk in response:
-        yield chunk['message']['content']
+        yield chunk['response']
 
 def query_and_get_answer(query: str):
     """
@@ -36,18 +36,28 @@ def query_and_get_answer(query: str):
     """
     print(f"[{time.time()}] Starting query processing...")
     
-    model = SentenceTransformer('all-MiniLM-L6-v2')
-    
-    print(f"[{time.time()}] Encoding query...")
-    query_embedding = model.encode(query)
-    print(f"[{time.time()}] Query encoded.")
+    try:
+        model = SentenceTransformer('all-MiniLM-L6-v2')
+        
+        print(f"[{time.time()}] Encoding query...")
+        query_embedding = model.encode(query)
+        print(f"[{time.time()}] Query encoded.")
 
-    db = lancedb.connect("backend/lance.db")
-    table = db.open_table("documents")
+        db = lancedb.connect("backend/lance.db")
+        table = db.open_table("documents")
 
-    print(f"[{time.time()}] Searching database...")
-    results = table.search(query_embedding).limit(5).to_list()
-    print(f"[{time.time()}] Database search complete.")
-    
-    print(f"[{time.time()}] Returning stream to FastAPI...")
-    return get_llm_response(query, results)
+        print(f"[{time.time()}] Searching database...")
+        results = table.search(query_embedding).limit(5).to_list()
+        print(f"[{time.time()}] Database search complete.")
+        
+        print(f"[{time.time()}] Returning stream to FastAPI...")
+        return get_llm_response(query, results)
+        
+    except ValueError as e:
+        if "was not found" in str(e):
+            print(f"ERROR: The 'documents' table was not found.")
+            def error_stream():
+                yield "No documents have been uploaded yet. Please upload a file first."
+            return error_stream()
+        else:
+            raise e
