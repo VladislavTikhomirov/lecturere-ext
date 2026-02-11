@@ -9,3 +9,5 @@ sentence-transformers
 nltk
 langchain
 PyMuPDF
+leidenalg
+python-igraph

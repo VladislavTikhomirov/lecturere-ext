@@ -4,6 +4,7 @@ from fastapi.responses import StreamingResponse
 import shutil
 from ingestion import process_file
 from rag import query_and_get_answer
+from graphrag import query_and_get_answer as query_and_get_answer_optimized
 from pydantic import BaseModel
 import asyncio
 
@@ -39,7 +40,7 @@ async def create_upload_file(file: UploadFile):
     }
 
 async def stream_wrapper(query: str):
-    """A wrapper to print chunks as they are generated."""
+    """A wrapper to print chunks as they are generated for the original RAG."""
     stream = query_and_get_answer(query)
     for chunk in stream:
         print(chunk, end="", flush=True)
@@ -49,3 +50,15 @@ async def stream_wrapper(query: str):
 @app.post("/query/")
 async def run_query(query: Query):
     return StreamingResponse(stream_wrapper(query.query), media_type='text/event-stream')
+
+async def stream_wrapper_optimized(query: str):
+    """A wrapper to print chunks as they are generated for the optimized GraphRAG."""
+    stream = query_and_get_answer_optimized(query)
+    for chunk in stream:
+        print(chunk, end="", flush=True)
+        yield chunk
+        await asyncio.sleep(0.01) # small delay to allow printing
+
+@app.post("/query/optimized")
+async def run_query_optimized(query: Query):
+    return StreamingResponse(stream_wrapper_optimized(query.query), media_type='text/event-stream')
