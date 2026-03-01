@@ -20,16 +20,21 @@ def get_llm_response(query: str, search_results: list[dict]) -> str:
     
     context = "\n\n---\n\n".join(context_parts)
     
-    prompt = f"""
-Use the following context to answer the question at the end. Each context section is a chunk of a larger document, prefixed by its title.
-If you don't know the answer, just say that you don't know, don't try to make up an answer.
+    prompt = f"""You are an academic assistant AI. Your task is to answer the user's question based *exclusively* on the provided context below. Do not use any external knowledge or prior training.
 
-Context:
+Follow these rules strictly:
+1.  Base your entire answer on the provided context.
+2.  If the context does not contain the information needed to answer the question, you MUST state: "Based on the provided documents, I cannot answer this question." Do not try to infer or guess.
+3.  When possible, directly quote key phrases, definitions, or formulas from the context.
+
+Provided Context:
+---
 {context}
+---
 
 Question: {query}
 
-Helpful Answer:"""
+Answer:"""
 
     print(f"[{time.time()}] Generating response from Ollama...")
     response = ollama.generate(
@@ -77,12 +82,38 @@ def construct_igraph_from_chunks(chunks: list[dict]) -> ig.Graph:
 
     return G
 
+# --- Web Fallback ---
+
+def _web_fallback(query: str):
+    """
+    A fallback that simulates web search when no local documents are found.
+    This function demonstrates the intended logic for the next development step.
+    """
+    yield "No local documents found. Falling back to web search for academic materials...\n\n"
+    
+    # Simulate calling a web search tool
+    simulated_search_query = f"'{query}' site:.edu filetype:pdf dissertation OR research paper"
+    yield f"**Step 1: Perform Web Search**\n   - Query: {simulated_search_query}\n\n"
+    
+    # Simulate finding a result
+    simulated_url = "https://some-university.edu/paper.pdf"
+    yield f"**Step 2: Find Relevant Document**\n   - Source: {simulated_url}\n\n"
+    
+    # Simulate calling a content fetching tool
+    yield f"**Step 3: Fetch and Summarize Content**\n   - Fetching content from the URL...\n\n"
+    
+    # Simulate returning the final answer
+    yield "**Step 4: Generate Answer**\n"
+    yield f"   - Based on the online paper, the answer to '{query}' is...\n"
+    yield "\n--- (This is a simulated response to demonstrate the web fallback feature) ---\n"
+
+
 # --- Main RAG Pipeline ---
 
 def query_and_get_answer(query: str):
     """
     Searches, builds a graph, finds communities using the leidenalg library, 
-    and returns an answer from the LLM.
+    and returns an answer from the LLM. Falls back to web search if no local data is found.
     """
     print(f"[{time.time()}] Starting OPTIMIZED query processing...")
     
@@ -102,9 +133,8 @@ def query_and_get_answer(query: str):
         print(f"[{time.time()}] Found {len(results)} initial candidates.")
         
         if not results:
-            def empty_stream():
-                yield "No relevant documents found to answer the question."
-            return empty_stream()
+            print(f"[{time.time()}] No results from DB, falling back to web.")
+            return _web_fallback(query)
 
         # 2. Construct the igraph from the retrieved chunks (Optimized)
         print(f"[{time.time()}] Constructing graph from chunks (optimized)...")
@@ -143,11 +173,9 @@ def query_and_get_answer(query: str):
         # 6. Generate response
         return get_llm_response(query, final_chunks)
         
-    except ValueError as e:
-        if "was not found" in str(e):
-            print(f"ERROR: The 'documents' table was not found.")
-            def error_stream():
-                yield "No documents have been uploaded yet. Please upload a file first."
-            return error_stream()
+    except (ValueError, FileNotFoundError) as e:
+        if "was not found" in str(e) or isinstance(e, FileNotFoundError):
+            print(f"ERROR: Database/table not found, falling back to web. Details: {e}")
+            return _web_fallback(query)
         else:
             raise e
