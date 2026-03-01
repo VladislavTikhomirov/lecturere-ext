@@ -1,25 +1,11 @@
-import ollama
-import time
+import os
+from dotenv import load_dotenv
 
-print(f"[{time.time()}] Starting Ollama stream test...")
+# 1. Load the variables from the .env file
+load_dotenv()
 
-try:
-    response = ollama.chat(
-        model='gemma3:4b',
-        messages=[{'role': 'user', 'content': 'Why is the sky blue?'}],
-        stream=True
-    )
+# 2. Fetch the Tavily API key
+tavily_key = os.getenv("TAVILY_API_KEY")
 
-    print(f"[{time.time()}] Got response object from ollama.chat. Iterating over chunks...")
-
-    for i, chunk in enumerate(response):
-        print(f"--- Chunk {i} \
----")
-        print(chunk['message']['content'], end="", flush=True)
-    
-    print(f"\n[{time.time()}] Stream test finished successfully.")
-
-except Exception as e:
-    print(f"\n[{time.time()}] An error occurred: {e}")
-
-
+# 3. Test that it worked (Optional: delete this line later so you don't leak your key in your logs!)
+print(f"My key is: {tavily_key}")

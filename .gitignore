@@ -1,1 +1,4 @@
 /.venv
+/.env
+/backend/backend
+/backend/uploads

@@ -8,6 +8,12 @@ lancedb
 sentence-transformers
 nltk
 langchain
+langchain-text-splitters
 PyMuPDF
 leidenalg
 python-igraph
+httpx
+beautifulsoup4
+tavily-python
+python-dotenv
+python-docx

@@ -7,6 +7,10 @@ from rag import query_and_get_answer
 from graphrag import query_and_get_answer as query_and_get_answer_optimized
 from pydantic import BaseModel
 import asyncio
+from dotenv import load_dotenv
+
+# Load environment variables from .env file
+load_dotenv()
 
 class Query(BaseModel):
     query: str
@@ -54,7 +58,7 @@ async def run_query(query: Query):
 async def stream_wrapper_optimized(query: str):
     """A wrapper to print chunks as they are generated for the optimized GraphRAG."""
     stream = query_and_get_answer_optimized(query)
-    for chunk in stream:
+    async for chunk in stream:
         print(chunk, end="", flush=True)
         yield chunk
         await asyncio.sleep(0.01) # small delay to allow printing
