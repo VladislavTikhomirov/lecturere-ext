@@ -1,3 +1,62 @@
+// --- UI Elements ---
+const loginView = document.getElementById("login-view");
+const mainView = document.getElementById("main-view");
+const loginBtn = document.getElementById("loginBtn");
+const newAccountLink = document.getElementById("newAccountLink");
+const forgotPasswordLink = document.getElementById("forgotPasswordLink");
+const crawlBtn = document.getElementById("crawlBtn");
+const uploadBtn = document.getElementById("uploadBtn");
+const fileInput = document.getElementById("fileInput");
+const queryInput = document.getElementById("queryInput");
+const queryBtn = document.getElementById("queryBtn");
+const answerDiv = document.getElementById("answerDiv");
+
+// --- View switching ---
+function showMainView() {
+    loginView.style.display = "none";
+    mainView.style.display = "block";
+}
+
+function showLoginView() {
+    mainView.style.display = "none";
+    loginView.style.display = "block";
+}
+
+// --- Authentication ---
+loginBtn.addEventListener("click", async () => {
+    const email = document.getElementById('email').value;
+    const password = document.getElementById('password').value;
+
+    try {
+        const response = await fetch("http://localhost:3000/login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email, password }),
+        });
+
+        if (response.ok) {
+            showMainView();
+        } else {
+            const error = await response.json();
+            alert(error.error);
+        }
+    } catch (error) {
+        alert("Error logging in. Make sure the website server is running.");
+        console.error("Error:", error);
+    }
+});
+
+newAccountLink.addEventListener("click", (e) => {
+    e.preventDefault();
+    chrome.tabs.create({ url: "http://localhost:3000/register" });
+});
+
+forgotPasswordLink.addEventListener("click", (e) => {
+    e.preventDefault();
+    chrome.tabs.create({ url: "http://localhost:3000/forgot-password" });
+});
+
+
 // --- Helper function for uploading a single file ---
 async function uploadFile(file) {
   const formData = new FormData();
@@ -28,15 +87,14 @@ async function handleCrawledLinks(links) {
     return;
   }
 
-  const statusDiv = document.getElementById("answerDiv");
-  statusDiv.innerText = `Found ${links.length} files. Starting download and upload...`;
+  answerDiv.innerText = `Found ${links.length} files. Starting download and upload...`;
 
   let successCount = 0;
   let errorCount = 0;
 
   for (const link of links) {
     try {
-      statusDiv.innerText = `Downloading: ${link.title}...`;
+      answerDiv.innerText = `Downloading: ${link.title}...`;
       
       // Fetch the file from the web.
       const response = await fetch(link.url);
@@ -48,27 +106,28 @@ async function handleCrawledLinks(links) {
       const filename = new URL(link.url).pathname.split('/').pop();
       const file = new File([blob], filename || "downloaded_file", { type: blob.type });
 
-      statusDiv.innerText = `Uploading: ${file.name}...`;
+      answerDiv.innerText = `Uploading: ${file.name}...`;
       await uploadFile(file);
       
       successCount++;
     } catch (error) {
       errorCount++;
       console.error(`Failed to process ${link.url}:`, error);
-      statusDiv.innerText = `Error processing ${link.title}: ${error.message}`;
+      answerDiv.innerText = `Error processing ${link.title}: ${error.message}`;
     }
   }
 
-  alert(`Crawling and uploading complete!\nSuccessfully uploaded: ${successCount}\nFailed: ${errorCount}`);
-  statusDiv.innerText = `Finished. Uploaded ${successCount} files.`;
+  alert(`Crawling and uploading complete!
+Successfully uploaded: ${successCount}
+Failed: ${errorCount}`);
+  answerDiv.innerText = `Finished. Uploaded ${successCount} files.`;
 }
 
 
-// --- Event Listeners ---
+// --- Event Listeners for main view ---
 
-document.getElementById("crawlBtn").addEventListener("click", () => {
-  const statusDiv = document.getElementById("answerDiv");
-  statusDiv.innerText = "Crawling page for document links...";
+crawlBtn.addEventListener("click", () => {
+    answerDiv.innerText = "Crawling page for document links...";
   
   chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
     chrome.runtime.sendMessage(
@@ -76,12 +135,12 @@ document.getElementById("crawlBtn").addEventListener("click", () => {
       (response) => {
         if (chrome.runtime.lastError) {
           alert(`Error: ${chrome.runtime.lastError.message}`);
-          statusDiv.innerText = `Error: ${chrome.runtime.lastError.message}`;
+          answerDiv.innerText = `Error: ${chrome.runtime.lastError.message}`;
           return;
         }
         if (response.error) {
           alert(`Error: ${response.error}`);
-          statusDiv.innerText = `Error: ${response.error}`;
+          answerDiv.innerText = `Error: ${response.error}`;
           return;
         }
         console.log("Found links:", response.links);
@@ -91,9 +150,7 @@ document.getElementById("crawlBtn").addEventListener("click", () => {
   });
 });
 
-const fileInput = document.getElementById("fileInput");
-
-document.getElementById("uploadBtn").addEventListener("click", () => {
+uploadBtn.addEventListener("click", () => {
   fileInput.click();
 });
 
@@ -101,22 +158,17 @@ fileInput.addEventListener("change", async (event) => {
   const file = event.target.files[0];
   if (!file) return;
 
-  const statusDiv = document.getElementById("answerDiv");
-  statusDiv.innerText = `Uploading ${file.name}...`;
+  answerDiv.innerText = `Uploading ${file.name}...`;
 
   try {
     const data = await uploadFile(file);
     alert(`File uploaded successfully! Chunks created: ${data.chunk_count}`);
-    statusDiv.innerText = `Successfully uploaded ${file.name}.`;
+    answerDiv.innerText = `Successfully uploaded ${file.name}.`;
   } catch (error) {
     alert(error.message);
-    statusDiv.innerText = `Error: ${error.message}`;
+    answerDiv.innerText = `Error: ${error.message}`;
   }
 });
-
-const queryInput = document.getElementById("queryInput");
-const queryBtn = document.getElementById("queryBtn");
-const answerDiv = document.getElementById("answerDiv");
 
 queryBtn.addEventListener("click", async () => {
   const query = queryInput.value;

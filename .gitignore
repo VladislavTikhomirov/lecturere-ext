@@ -2,3 +2,7 @@
 /.env
 /backend/backend
 /backend/uploads
+/backend/lance.db
+/__pycache__
+/website/.env
+/website/public/vlad.jpeg

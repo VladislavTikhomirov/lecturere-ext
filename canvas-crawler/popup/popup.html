@@ -1,31 +1,41 @@
 <!DOCTYPE html>
 <html>
   <head>
-    <title>Canvas Crawler</title>
-    <style>
-      body { font-family: sans-serif; width: 340px; padding: 10px; }
-      button { width: 100%; margin-bottom: 10px; padding: 6px; cursor: pointer; }
-      ul { max-height: 220px; overflow-y: auto; font-size: 13px; }
-      li { margin-bottom: 6px; }
-      h3 { margin-bottom: 5px; }
-      .title { font-weight: bold; display: block; }
-      .url { font-size: 12px; color: #444; word-wrap: break-word; }
-    </style>
+    <title>Lecturer</title>
+    <link rel="stylesheet" href="popup.css">
   </head>
   <body>
-    <h3>Lecturer</h3>
-    <details>
-      <summary>Files</summary>
-      <button id="crawlBtn">Crawl Webpage</button>
-      <button id="uploadBtn">Upload Files</button>
-    </details>
-    <input type="file" id="fileInput" hidden accept=".pdf,.pptx,.txt" />
-    
-    <hr>
+    <div id="login-view">
+      <h1>Sign In</h1>
+      <div class="input-group">
+        <label for="email">Email</label>
+        <input type="email" id="email" name="email">
+      </div>
+      <div class="input-group">
+        <label for="password">Password</label>
+        <input type="password" id="password" name="password">
+      </div>
+      <button id="loginBtn">Login</button>
+      <div class="secondary-action">
+        <a href="#" id="newAccountLink">New Account</a> | <a href="#" id="forgotPasswordLink">Forgot Password?</a>
+      </div>
+    </div>
 
-    <input type="text" id="queryInput" placeholder="Ask a question..." style="width: 95%;" />
-    <button id="queryBtn">Query</button>
-    <div id="answerDiv" style="margin-top: 10px; font-size: 13px; max-height: 150px; overflow-y: auto;"></div>
+    <div id="main-view" style="display: none;">
+        <h3>Lecturer</h3>
+        <details>
+          <summary>Files</summary>
+          <button id="crawlBtn">Crawl Webpage</button>
+          <button id="uploadBtn">Upload Files</button>
+        </details>
+        <input type="file" id="fileInput" hidden accept=".pdf,.pptx,.txt" />
+        
+        <hr>
+    
+        <input type="text" id="queryInput" placeholder="Ask a question..." style="width: 95%;" />
+        <button id="queryBtn">Query</button>
+        <div id="answerDiv" style="margin-top: 10px; font-size: 13px; max-height: 150px; overflow-y: auto;"></div>
+    </div>
 
     <script src="popup.js"></script>
   </body>

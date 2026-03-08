@@ -31,6 +31,7 @@ This file contains a complete, from-scratch implementation of the Graph RAG pipe
 
 -   **Graph Library**: `networkx`, a pure-Python graph library.
 -   **Community Detection**: A custom, simplified implementation of the **Leiden algorithm**, written manually in Python. This includes helper functions for modularity calculation, node moving, and graph aggregation.
+-   **LLM Model**: `gemma3:4b` via Ollama.
 
 ### Workflow
 
@@ -53,22 +54,25 @@ This file provides a high-performance, production-ready version of the Graph RAG
 
 -   **Graph Library**: `python-igraph`, a Python wrapper for the highly-performant C/C++ `igraph` library, designed for speed.
 -   **Community Detection**: `leidenalg`, a wrapper for the reference C++ implementation of the Leiden algorithm. This is the standard for fast and accurate community detection.
+-   **LLM Model**: `gemma3:4b` via Ollama.
 
-### Key Optimizations
+### Key Optimizations & Features
 
 1.  **Efficient Graph Construction**: The nested-loop graph creation is replaced with a much faster **inverted index** approach. It first maps each concept to the chunks containing it and then uses this index to create the graph edges, reducing the complexity from O(n²) to being proportional to the number of concepts.
 2.  **High-Speed Community Detection**: The entire manual Leiden implementation is replaced with a single call to `leidenalg.find_partition()`. This offloads the heavy computation to a battle-tested, optimized C++ library, resulting in a dramatic speedup.
+3.  **Web Fallback Mechanism**: If a search of the local LanceDB yields no results, or if the database doesn't exist, the pipeline automatically triggers a fallback (`web_fallback.py`). This fallback uses the **Tavily Search API** to perform a web search, retrieves the most relevant online sources, and uses that content to answer the user's query. This ensures the system can still provide helpful answers even when no local documents are relevant. This requires a `TAVILY_API_KEY` to be set in the environment.
 
 ### Workflow
 
-The workflow is conceptually the same as the original, but the underlying execution is far more efficient:
-1.  **Search**: Fetches the top 50 candidates.
-2.  **Construct Graph**: Builds an `igraph.Graph` using the fast inverted index method.
-3.  **Run Leiden**: Executes `leidenalg.find_partition()` on the graph.
-4.  **Expand Context**: Gathers chunks from seed communities.
-5.  **Generate Response**: Sends context to the LLM.
+The workflow is conceptually the same as the original, but the underlying execution is far more efficient and resilient:
+1.  **Search**: Fetches the top 50 candidates from LanceDB.
+2.  **Web Fallback**: If no candidates are found, it triggers the web search pipeline and returns the result.
+3.  **Construct Graph**: Builds an `igraph.Graph` using the fast inverted index method.
+4.  **Run Leiden**: Executes `leidenalg.find_partition()` on the graph.
+5.  **Expand Context**: Gathers chunks from seed communities.
+6.  **Generate Response**: Sends context to the LLM.
 
 ### Analysis
 
--   **Pros**: Significantly faster and more scalable. Code is simpler and more maintainable by abstracting away the complex algorithm into a dedicated library. This is the recommended implementation for any practical use.
--   **Cons**: Adds `leidenalg` and `python-igraph` as project dependencies.
+-   **Pros**: Significantly faster and more scalable. Includes a resilient web fallback for more comprehensive answers. Code is simpler and more maintainable by abstracting away the complex algorithm into a dedicated library. This is the recommended implementation for any practical use.
+-   **Cons**: Adds `leidenalg`, `python-igraph`, and `tavily-python` as project dependencies.
