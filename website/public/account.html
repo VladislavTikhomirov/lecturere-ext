@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Account - Lecturer</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <header>
+        <h1>Canvas-Crawler.AI</h1>
+        <nav>
+            <a href="/">Home</a>
+            <a href="#" id="logout-button" class="cta-button">Logout</a>
+        </nav>
+    </header>
+
+    <main>
+        <section id="account-management">
+            <h2>Account Management</h2>
+            <div id="change-name-form">
+                <h3>Change Name</h3>
+                <form id="update-name-form">
+                    <input type="text" name="firstname" placeholder="First Name" required>
+                    <input type="text" name="lastname" placeholder="Last Name" required>
+                    <button type="submit">Update Name</button>
+                </form>
+            </div>
+
+            <div id="change-email-form">
+                <h3>Change Email</h3>
+                <form id="update-email-form">
+                    <input type="email" name="email" placeholder="New Email" required>
+                    <button type="submit">Update Email</button>
+                </form>
+            </div>
+
+            <div id="change-password-form">
+                <h3>Change Password</h3>
+                <form id="update-password-form">
+                    <input type="password" name="current_password" placeholder="Current Password" required>
+                    <input type="password" name="new_password" placeholder="New Password" required>
+                    <button type="submit">Update Password</button>
+                </form>
+            </div>
+        </section>
+    </main>
+
+    <footer>
+        <p>&copy; 2026 Lecturer. All rights reserved.</p>
+    </footer>
+
+    <script src="script.js"></script>
+</body>
+</html>

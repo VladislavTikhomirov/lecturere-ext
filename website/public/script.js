@@ -18,6 +18,162 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
+    // --- DOM Elements ---
+    const loginButton = document.getElementById('login-button');
+    const registerButton = document.getElementById('register-button');
+    const accountLink = document.getElementById('account-link');
+    const logoutButton = document.getElementById('logout-button');
+    const goToChatLink = document.getElementById('go-to-chat-link');
+    const updateNameForm = document.getElementById('update-name-form');
+    const updateEmailForm = document.getElementById('update-email-form');
+    const updatePasswordForm = document.getElementById('update-password-form');
+    const changeEmailFormDiv = document.getElementById('change-email-form');
+
+    // --- UI Update Function ---
+    function updateUI() {
+        const token = localStorage.getItem('token');
+        if (token) {
+            if(loginButton) loginButton.style.display = 'none';
+            if(registerButton) registerButton.style.display = 'none';
+            if(accountLink) accountLink.style.display = 'inline';
+            if(logoutButton) logoutButton.style.display = 'inline';
+            if(goToChatLink) goToChatLink.style.display = 'inline';
+        } else {
+            if(loginButton) loginButton.style.display = 'inline';
+            if(registerButton) registerButton.style.display = 'inline';
+            if(accountLink) accountLink.style.display = 'none';
+            if(logoutButton) logoutButton.style.display = 'none';
+            if(goToChatLink) goToChatLink.style.display = 'none';
+        }
+    }
+
+    // --- Event Listeners ---
+    if (logoutButton) {
+        logoutButton.addEventListener('click', () => {
+            localStorage.removeItem('token');
+            updateUI();
+            if(window.location.pathname.includes('account') || window.location.pathname.includes('subjects')) {
+                window.location.href = '/';
+            }
+        });
+    }
+
+    // --- Account Management Forms ---
+    if (updateNameForm) {
+        updateNameForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const formData = new FormData(updateNameForm);
+            const data = Object.fromEntries(formData.entries());
+
+            const response = await fetch('/account/name', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${localStorage.getItem('token')}`
+                },
+                body: JSON.stringify(data)
+            });
+
+            if (response.ok) {
+                alert('Name updated successfully!');
+            } else {
+                const error = await response.json();
+                alert(error.error);
+            }
+        });
+    }
+
+    if (updateEmailForm) {
+        updateEmailForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const formData = new FormData(updateEmailForm);
+            const data = Object.fromEntries(formData.entries());
+
+            const response = await fetch('/account/email', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${localStorage.getItem('token')}`
+                },
+                body: JSON.stringify(data)
+            });
+
+            if (response.ok) {
+                alert('Verification code sent to your new email.');
+                // Create verification form
+                const verificationForm = `
+                    <div id="verify-email-form">
+                        <h3>Verify New Email</h3>
+                        <form id="verify-new-email-form">
+                            <input type="text" name="otp" placeholder="Verification Code" required>
+                            <button type="submit">Verify</button>
+                        </form>
+                    </div>
+                `;
+                changeEmailFormDiv.innerHTML += verificationForm;
+
+                const verifyNewEmailForm = document.getElementById('verify-new-email-form');
+                verifyNewEmailForm.addEventListener('submit', async (e) => {
+                    e.preventDefault();
+                    const formData = new FormData(verifyNewEmailForm);
+                    const data = Object.fromEntries(formData.entries());
+
+                    const response = await fetch('/account/email/verify', {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Authorization': `Bearer ${localStorage.getItem('token')}`
+                        },
+                        body: JSON.stringify(data)
+                    });
+
+                    if (response.ok) {
+                        alert('Email updated successfully!');
+                        document.getElementById('verify-email-form').remove();
+                    } else {
+                        const error = await response.json();
+                        alert(error.error);
+                    }
+                });
+
+
+            } else {
+                const error = await response.json();
+                alert(error.error);
+            }
+        });
+    }
+
+    if (updatePasswordForm) {
+        updatePasswordForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const formData = new FormData(updatePasswordForm);
+            const data = Object.fromEntries(formData.entries());
+
+            const response = await fetch('/account/password', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${localStorage.getItem('token')}`
+                },
+                body: JSON.stringify(data)
+            });
+
+            if (response.ok) {
+                alert('Password updated successfully!');
+                updatePasswordForm.reset();
+            } else {
+                const error = await response.json();
+                alert(error.error);
+            }
+        });
+    }
+
+
+    // --- Initial UI Update ---
+    updateUI();
+
+
     // --- Password Strength Validation ---
     function checkPasswordStrength(password) {
         const errors = [];
@@ -164,8 +320,10 @@ document.addEventListener('DOMContentLoaded', () => {
             });
 
             if (response.ok) {
-                alert('Verification successful! You can now log in.');
-                window.location.href = '/';
+                const { token } = await response.json();
+                localStorage.setItem('token', token);
+                alert('Verification successful! You are now logged in.');
+                window.location.href = '/subjects';
             } else {
                 const error = await response.json();
                 alert(error.error);

@@ -22,9 +22,9 @@ def get_llm_response(query: str, search_results: list[dict]) -> Generator[str, N
     context_parts = []
     for result in search_results:
         context_parts.append(f"Source Title: {result.get('title', 'Untitled')}\nContent: {result['text']}")
-    
+
     context = "\n\n---\n\n".join(context_parts)
-    
+
     prompt = f"""You are an academic assistant AI. Your task is to answer the user's question based *exclusively* on the provided context below. Do not use any external knowledge or prior training.
 
 Follow these rules strictly:
@@ -47,7 +47,7 @@ Answer:"""
         prompt=prompt,
         stream=True
     )
-    
+
     for chunk in response:
         yield chunk['response']
 
@@ -60,7 +60,7 @@ def construct_igraph_from_chunks(chunks: list[dict]) -> ig.Graph:
     """
     num_chunks = len(chunks)
     G = ig.Graph(n=num_chunks, directed=False)
-    
+
     # Create an inverted index from concepts to chunk indices
     concept_to_chunks = defaultdict(list)
     for i, chunk in enumerate(chunks):
@@ -77,10 +77,10 @@ def construct_igraph_from_chunks(chunks: list[dict]) -> ig.Graph:
                 # Ensure edge is always in (min_index, max_index) order
                 u, v = sorted((chunk_indices[i], chunk_indices[j]))
                 edge_weights[(u, v)] += 1
-    
+
     edges = list(edge_weights.keys())
     weights = list(edge_weights.values())
-    
+
     if edges:
         G.add_edges(edges)
         G.es['weight'] = weights
@@ -89,26 +89,28 @@ def construct_igraph_from_chunks(chunks: list[dict]) -> ig.Graph:
 
 # --- Main RAG Pipeline ---
 
-async def query_and_get_answer(query: str) -> AsyncGenerator[str, None]:
+async def query_and_get_answer(query: str, subject_id: int) -> AsyncGenerator[str, None]:
     """
     Searches, builds a graph, finds communities using the leidenalg library, 
     and returns an answer from the LLM. Falls back to web search if no local data is found.
     This is now an async generator.
     """
-    print(f"[{time.time()}] Starting OPTIMIZED query processing...")
-    
+    print(f"[{time.time()}] Starting OPTIMIZED query processing for subject {subject_id}...")
+
+    db_path = f"backend/lance_db/{subject_id}.db"
+
     try:
         # Attempt to connect to local DB and search
-        db = lancedb.connect("backend/lance.db")
+        db = lancedb.connect(db_path)
         table = db.open_table("documents")
 
         model = SentenceTransformer('all-MiniLM-L6-v2')
         query_embedding = model.encode(query)
-        
+
         print(f"[{time.time()}] Searching database for initial candidates...")
         results = table.search(query_embedding).limit(50).to_list()
         print(f"[{time.time()}] Found {len(results)} initial candidates.")
-        
+
         if not results:
             # Trigger web fallback if no results
             print(f"[{time.time()}] No results from DB, falling back to web.")
@@ -134,7 +136,7 @@ async def query_and_get_answer(query: str) -> AsyncGenerator[str, None]:
     print(f"[{time.time()}] Constructing graph from chunks (optimized)...")
     graph = construct_igraph_from_chunks(results)
     print(f"[{time.time()}] Graph has {graph.vcount()} vertices and {graph.ecount()} edges.")
-    
+
     if graph.ecount() == 0:
         print(f"[{time.time()}] Graph has no edges, falling back to top 5 results.")
         final_chunks = results[:5]
@@ -147,10 +149,10 @@ async def query_and_get_answer(query: str) -> AsyncGenerator[str, None]:
         # 4. Identify communities of the top seed chunks
         seed_indices = range(min(5, len(results))) # Top 5 chunks are seeds
         seed_communities = set()
-        
+
         for seed_index in seed_indices:
             seed_communities.add(partition.membership[seed_index])
-        
+
         print(f"[{time.time()}] Seed chunks belong to communities: {seed_communities}")
 
         # 5. Gather all chunks from the seed communities
@@ -158,11 +160,11 @@ async def query_and_get_answer(query: str) -> AsyncGenerator[str, None]:
         for community_id in seed_communities:
             for member_index in partition[community_id]:
                 final_chunk_indices.add(member_index)
-            
+
         final_chunks = [results[i] for i in sorted(list(final_chunk_indices))]
-    
+
     print(f"[{time.time()}] Total unique chunks for context: {len(final_chunks)}")
-    
+
     # 6. Generate response from local context
     for chunk in get_llm_response(query, final_chunks):
         yield chunk

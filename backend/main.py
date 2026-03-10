@@ -56,7 +56,7 @@ async def run_query(query: Query):
     return StreamingResponse(stream_wrapper(query.query), media_type='text/event-stream')
 
 async def stream_wrapper_optimized(query: str):
-    """A wrapper to print chunks as they are generated for the optimized GraphRAG."""
+    """A wrapper to print chunks as they are generated for the optimized GraphRAG."""  
     stream = query_and_get_answer_optimized(query)
     async for chunk in stream:
         print(chunk, end="", flush=True)

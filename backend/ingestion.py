@@ -130,9 +130,6 @@ def process_document(input_data: str, source_type: str) -> Optional[Dict]:
 # --- RAG Pipeline Components ---
 
 def chunk_text(text: str) -> List[str]:
-    """
-    Splits text into chunks using a hierarchical and sliding window approach.
-    """
     if not text or not text.strip():
         return []
 
@@ -145,9 +142,6 @@ def chunk_text(text: str) -> List[str]:
     return text_splitter.split_text(text)
 
 def extract_graph_data(text_chunk: str, model: str = 'gemma:2b') -> Dict:
-    """
-    Uses an LLM to extract a title and key concepts from a text chunk.
-    """
     prompt = f"""
     Analyze the following text chunk and generate a concise, descriptive title and a list of the key concepts or entities.
     Return the output as a JSON object with two keys: "title" and "concepts".

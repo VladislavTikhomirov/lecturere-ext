@@ -3,10 +3,30 @@ const path = require('path');
 const db = require('./database.js');
 const bcrypt = require('bcrypt');
 const nodemailer = require('nodemailer');
+const jwt = require('jsonwebtoken');
+const multer = require('multer');
+const fs = require('fs');
 require('dotenv').config();
 
 const app = express();
 const port = 3000;
+
+// Create uploads directory if it doesn't exist
+const uploadDir = 'uploads';
+if (!fs.existsSync(uploadDir)){
+    fs.mkdirSync(uploadDir);
+}
+
+const storage = multer.diskStorage({
+    destination: function (req, file, cb) {
+        cb(null, uploadDir)
+    },
+    filename: function (req, file, cb) {
+        cb(null, Date.now() + '-' + file.originalname)
+    }
+});
+
+const upload = multer({ storage: storage });
 
 app.use(express.static('public'));
 app.use(express.json());
@@ -73,6 +93,11 @@ app.get('/', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
 
+// Route for the login page
+app.get('/login', (req, res) => {
+    res.sendFile(path.join(__dirname, 'public', 'login.html'));
+});
+
 // Route for the registration page
 app.get('/register', (req, res) => {
     res.sendFile(path.join(__dirname, 'public', 'register.html'));
@@ -121,7 +146,6 @@ app.post('/register', async (req, res) => {
                 "data": { id: this.lastID }
             });
         } catch (emailError) {
-            console.error(emailError);
             res.status(500).json({"error": "Failed to send verification email."});
         }
     });
@@ -151,9 +175,10 @@ app.post('/verify', (req, res) => {
                 to: email,
                 subject: "Welcome to Lecturer!",
                 html: getThankYouEmailTemplate()
-            }).catch(emailError => console.error("Failed to send thank you email:", emailError));
-
-            res.json({"message": "success"});
+            }).catch(emailError => {});
+            
+            const token = jwt.sign({ id: row.id, email: row.email }, process.env.JWT_SECRET, { expiresIn: '1h' });
+            res.json({"message": "success", "token": token});
         });
     });
 });
@@ -180,7 +205,6 @@ app.post('/forgot-password', async (req, res) => {
             });
             res.json({ "message": "success" });
         } catch (emailError) {
-            console.error(emailError);
             res.status(500).json({"error": "Failed to send password reset email."});
         }
     });
@@ -209,21 +233,243 @@ app.post('/login', (req, res) => {
     
     db.get(sql, [email], async (err, row) => {
         if (err || !row) {
-            res.status(400).json({"error": "Invalid email or password"});
-            return;
+            return res.status(400).json({"error": "Invalid email or password"});
         }
 
         if (!row.is_verified) {
-            res.status(401).json({"error": "Please verify your email before logging in."});
-            return;
+            return res.status(401).json({"error": "Please verify your email before logging in."});
         }
 
         const match = await bcrypt.compare(password, row.password);
         if (match) {
-            res.json({"message": "success"});
+            const token = jwt.sign({ id: row.id, email: row.email }, process.env.JWT_SECRET, { expiresIn: '1h' });
+            res.json({"message": "success", "token": token});
         } else {
             res.status(400).json({"error": "Invalid email or password"});
         }
+    });
+});
+
+// Middleware to verify token
+function verifyToken(req, res, next) {
+    const bearerHeader = req.headers['authorization'];
+    if (typeof bearerHeader !== 'undefined') {
+        const bearer = bearerHeader.split(' ');
+        const bearerToken = bearer[1];
+        jwt.verify(bearerToken, process.env.JWT_SECRET, (err, authData) => {
+            if (err) {
+                return res.sendStatus(403);
+            }
+            req.authData = authData;
+            next();
+        });
+    } else {
+        res.sendStatus(401);
+    }
+}
+
+// Route for the account page
+app.get('/account', verifyToken, (req, res) => {
+    res.sendFile(path.join(__dirname, 'public', 'account.html'));
+});
+
+// Route for the subjects page
+app.get('/subjects', verifyToken, (req, res) => {
+    res.sendFile(path.join(__dirname, 'public', 'subjects.html'));
+});
+
+// Handle name change
+app.post('/account/name', verifyToken, (req, res) => {
+    const { firstname, lastname } = req.body;
+    const sql = `UPDATE users SET firstname = ?, lastname = ? WHERE id = ?`;
+    
+    db.run(sql, [firstname, lastname, req.authData.id], function(err) {
+        if (err) {
+            res.status(400).json({"error": err.message});
+            return;
+        }
+        res.json({"message": "success"});
+    });
+});
+
+// Handle email change
+app.post('/account/email', verifyToken, async (req, res) => {
+    const { email } = req.body;
+    const verificationCode = Math.random().toString(36).substring(2, 8).toUpperCase();
+    const sql = `UPDATE users SET verification_code = ?, new_email = ? WHERE id = ?`;
+    
+    db.run(sql, [verificationCode, email, req.authData.id], async function(err) {
+        if (err) {
+            res.status(400).json({"error": err.message});
+            return;
+        }
+        
+        try {
+            await transporter.sendMail({
+                from: `"Lecturer" <${process.env.EMAIL_USER}>`,
+                to: email,
+                subject: "Verify your new email address",
+                text: `Your verification code is: ${verificationCode}`,
+                html: getEmailTemplate("Verify Your New Email", verificationCode)
+            });
+            res.json({ "message": "success" });
+        } catch (emailError) {
+            res.status(500).json({"error": "Failed to send verification email."});
+        }
+    });
+});
+
+// Handle new email verification
+app.post('/account/email/verify', verifyToken, (req, res) => {
+    const { otp } = req.body;
+    const sql = `SELECT * FROM users WHERE id = ? AND verification_code = ?`;
+    
+    db.get(sql, [req.authData.id, otp], (err, row) => {
+        if (err || !row) {
+            res.status(400).json({"error": "Invalid verification code"});
+            return;
+        }
+
+        const updateSql = `UPDATE users SET email = new_email, new_email = NULL, verification_code = NULL WHERE id = ?`;
+        db.run(updateSql, [req.authData.id], function(err) {
+            if (err) {
+                res.status(400).json({"error": err.message});
+                return;
+            }
+            res.json({"message": "success"});
+        });
+    });
+});
+
+// Handle password change
+app.post('/account/password', verifyToken, (req, res) => {
+    const { current_password, new_password } = req.body;
+    const sql = `SELECT * FROM users WHERE id = ?`;
+    
+    db.get(sql, [req.authData.id], async (err, row) => {
+        if (err || !row) {
+            res.status(400).json({"error": "User not found"});
+            return;
+        }
+
+        const match = await bcrypt.compare(current_password, row.password);
+        if (match) {
+            const salt = await bcrypt.genSalt(10);
+            const hashedPassword = await bcrypt.hash(new_password, salt);
+            const updateSql = `UPDATE users SET password = ? WHERE id = ?`;
+            
+            db.run(updateSql, [hashedPassword, req.authData.id], function(err) {
+                if (err) {
+                    res.status(400).json({"error": err.message});
+                    return;
+                }
+                res.json({"message": "success"});
+            });
+        } else {
+            res.status(400).json({"error": "Incorrect current password"});
+        }
+    });
+});
+
+// Get all subjects for the logged-in user
+app.get('/subjects', verifyToken, (req, res) => {
+    const sql = "SELECT * FROM subjects WHERE user_id = ?";
+    db.all(sql, [req.authData.id], (err, rows) => {
+        if (err) {
+            res.status(400).json({"error":err.message});
+            return;
+        }
+        res.json({
+            "message":"success",
+            "data":rows
+        })
+    });
+});
+
+// Create a new subject
+app.post('/subjects', verifyToken, (req, res) => {
+    const { name } = req.body;
+    const sql = `INSERT INTO subjects (user_id, name) VALUES (?,?)`;
+    
+    db.run(sql, [req.authData.id, name], function(err) {
+        if (err) {
+            res.status(400).json({"error": err.message});
+            return;
+        }
+        res.json({
+            "message": "success",
+            "data": { id: this.lastID }
+        });
+    });
+});
+
+// Get all documents for a specific subject
+app.get('/subjects/:id/documents', verifyToken, (req, res) => {
+    const sql = "SELECT * FROM documents WHERE subject_id = ?";
+    db.all(sql, [req.params.id], (err, rows) => {
+        if (err) {
+            res.status(400).json({"error":err.message});
+            return;
+        }
+        res.json({
+            "message":"success",
+            "data":rows
+        })
+    });
+});
+
+// Upload a new document to a subject
+app.post('/subjects/:id/documents', verifyToken, upload.single('document'), (req, res) => {
+    const { file } = req;
+    if (!file) {
+        return res.status(400).json({"error": "Please upload a file"});
+    }
+
+    const sql = `INSERT INTO documents (subject_id, file_name, file_path) VALUES (?,?,?)`;
+    const params = [req.params.id, file.originalname, file.path];
+
+    db.run(sql, params, function(err) {
+        if (err) {
+            res.status(400).json({"error": err.message});
+            return;
+        }
+        res.json({
+            "message": "success",
+            "data": { id: this.lastID }
+        });
+    });
+});
+
+// Get chat history for a subject
+app.get('/subjects/:id/chathistory', verifyToken, (req, res) => {
+    const sql = "SELECT * FROM chat_history WHERE subject_id = ? AND user_id = ? ORDER BY timestamp ASC";
+    db.all(sql, [req.params.id, req.authData.id], (err, rows) => {
+        if (err) {
+            res.status(400).json({"error":err.message});
+            return;
+        }
+        res.json({
+            "message":"success",
+            "data":rows
+        })
+    });
+});
+
+// Save a new chat message
+app.post('/subjects/:id/chathistory', verifyToken, (req, res) => {
+    const { message, sender } = req.body;
+    const sql = `INSERT INTO chat_history (subject_id, user_id, message, sender) VALUES (?,?,?,?)`;
+    const params = [req.params.id, req.authData.id, message, sender];
+
+    db.run(sql, params, function(err) {
+        if (err) {
+            res.status(400).json({"error": err.message});
+            return;
+        }
+        res.json({
+            "message": "success",
+            "data": { id: this.lastID }
+        });
     });
 });
 
