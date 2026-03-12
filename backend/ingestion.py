@@ -163,7 +163,7 @@ def extract_graph_data(text_chunk: str, model: str = 'gemma:2b') -> Dict:
     except Exception:
         return {"title": "Untitled", "concepts": []}
 
-def embed_and_store(chunks: List[str], document_source: str):
+def embed_and_store(chunks: List[str], document_source: str, subject_id: int):
     """
     Generates embeddings for text chunks and stores them in LanceDB with metadata.
     """
@@ -183,7 +183,9 @@ def embed_and_store(chunks: List[str], document_source: str):
         for e, c, gd in zip(embeddings, chunks, all_graph_data)
     ]
 
-    db = lancedb.connect("backend/lance.db")
+    db_path = f"backend/lance_db/{subject_id}.db"
+    os.makedirs(os.path.dirname(db_path), exist_ok=True)
+    db = lancedb.connect(db_path)
     table_name = "documents"
 
     if table_name in db.table_names():
@@ -197,12 +199,12 @@ def embed_and_store(chunks: List[str], document_source: str):
         db.create_table(table_name, data=data)
 
 
-def process_file(file_path: str) -> int:
+def process_file(file_path: str, subject_id: int) -> int:
     """
     High-level orchestrator for processing a single file.
     It uses the router to get content, chunks it, and stores embeddings.
     """
-    print(f"--- Starting ingestion for {file_path} ---")
+    print(f"--- Starting ingestion for {file_path} in subject {subject_id} ---")
     
     # 1. Use the central router to get standardized document data
     document_data = process_document(file_path, source_type='file')
@@ -220,7 +222,7 @@ def process_file(file_path: str) -> int:
     print(f"Generated {len(chunks)} chunks.")
 
     # 3. Embed and store the chunks
-    embed_and_store(chunks, document_data['source'])
+    embed_and_store(chunks, document_data['source'], subject_id)
     
     print(f"--- Finished ingestion for {file_path} ---")
     return len(chunks)

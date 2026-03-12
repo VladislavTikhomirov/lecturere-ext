@@ -298,3 +298,132 @@ button {
     color: #999;
     text-decoration: none;
 }
+
+/* Workspace Styles */
+.workspace-container {
+    display: flex;
+    height: calc(100vh - 80px); /* Adjust based on header height */
+    margin-top: 80px; /* Adjust based on header height */
+}
+
+.sidebar {
+    width: 250px;
+    background-color: #111;
+    padding: 20px;
+    border-right: 1px solid #333;
+    display: flex;
+    flex-direction: column;
+}
+
+#subjects-list {
+    flex-grow: 1;
+    overflow-y: auto;
+}
+
+.subject-item {
+    padding: 10px;
+    cursor: pointer;
+    border-radius: 5px;
+    margin-bottom: 5px;
+}
+
+.subject-item:hover, .subject-item.active {
+    background-color: #333;
+}
+
+#create-subject-form {
+    margin-top: 20px;
+}
+
+.chat-area {
+    flex-grow: 1;
+    display: flex;
+    flex-direction: column;
+}
+
+#chat-section {
+    flex-grow: 1;
+    display: flex;
+    flex-direction: column;
+    padding: 0;
+    min-height: auto;
+}
+
+#chat-window-container {
+    flex-grow: 1;
+    overflow-y: auto;
+    padding: 20px;
+}
+
+#chat-window {
+    display: flex;
+    flex-direction: column;
+    gap: 15px;
+}
+
+.chat-message {
+    padding: 10px 15px;
+    border-radius: 15px;
+    max-width: 70%;
+}
+
+.user-message {
+    background-color: #007bff;
+    color: white;
+    align-self: flex-end;
+    border-bottom-right-radius: 0;
+}
+
+.bot-message {
+    background-color: #222;
+    color: white;
+    align-self: flex-start;
+    border-bottom-left-radius: 0;
+}
+
+#chat-input-container {
+    padding: 20px;
+    border-top: 1px solid #333;
+}
+
+#chat-form {
+    display: flex;
+    gap: 10px;
+}
+
+#chat-input {
+    flex-grow: 1;
+    padding: 10px 15px;
+    background-color: #222;
+    border: 1px solid #444;
+    color: #fff;
+    border-radius: 20px;
+}
+
+.upload-button {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    background-color: #007bff;
+    color: white;
+    font-size: 24px;
+    line-height: 40px;
+    text-align: center;
+    border: none;
+    cursor: pointer;
+}
+
+/* Responsive */
+@media (max-width: 768px) {
+    .workspace-container {
+        flex-direction: column;
+        height: auto;
+    }
+
+    .sidebar {
+        width: 100%;
+        height: auto;
+        border-right: none;
+        border-bottom: 1px solid #333;
+    }
+}

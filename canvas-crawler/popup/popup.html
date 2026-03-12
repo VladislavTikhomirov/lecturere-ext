@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html>
   <head>
-    <title>Lecturer</title>
+    <title>Canvas-Crawler.AI</title>
     <link rel="stylesheet" href="popup.css">
   </head>
   <body>
@@ -21,8 +21,16 @@
       </div>
     </div>
 
+    <div id="subject-view" style="display: none;">
+      <h1>Select a Subject</h1>
+      <div id="popup-subjects-list"></div>
+    </div>
+
     <div id="main-view" style="display: none;">
-        <h3>Lecturer</h3>
+        <div class="main-view-header">
+            <button id="back-to-subjects">Back</button>
+            <h3 id="active-subject-name"></h3>
+        </div>
         <details>
           <summary>Files</summary>
           <button id="crawlBtn">Crawl Webpage</button>

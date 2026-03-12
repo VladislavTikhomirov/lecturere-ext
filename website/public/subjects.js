@@ -6,22 +6,36 @@ document.addEventListener('DOMContentLoaded', () => {
     const documentsList = document.getElementById('documents-list');
     const newDocumentForm = document.getElementById('new-document-form');
     const chatSection = document.getElementById('chat-section');
-    const chatHeading = document.getElementById('chat-heading');
     const chatWindow = document.getElementById('chat-window');
     const chatForm = document.getElementById('chat-form');
     const chatInput = document.getElementById('chat-input');
+    const uploadDocButton = document.getElementById('upload-doc-button');
+
     let selectedSubjectId = null;
+
+    function setActiveSubject(subjectElement) {
+        // Remove active class from all subjects
+        document.querySelectorAll('.subject-item').forEach(el => {
+            el.classList.remove('active');
+        });
+        // Add active class to the clicked subject
+        if (subjectElement) {
+            subjectElement.classList.add('active');
+        }
+    }
 
     // Fetch and display subjects
     async function loadSubjects() {
-        const response = await fetch('/subjects', {
+        const response = await fetch('/api/subjects', {
             headers: {
                 'Authorization': `Bearer ${localStorage.getItem('token')}`
             }
         });
 
         if (response.ok) {
-            const { data } = await response.json();
+            const {
+                data
+            } = await response.json();
             subjectsList.innerHTML = '';
             data.forEach(subject => {
                 const subjectElement = document.createElement('div');
@@ -29,10 +43,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 subjectElement.textContent = subject.name;
                 subjectElement.dataset.subjectId = subject.id;
                 subjectElement.addEventListener('click', () => {
-                    loadDocuments(subject.id, subject.name);
+                    setActiveSubject(subjectElement);
                     selectedSubjectId = subject.id;
-                    chatHeading.textContent = `Chat with ${subject.name}`;
-                    chatSection.style.display = 'block';
+                    // For now, we are hiding the documents and chat section
+                    // when a new subject is selected.
+                    documentsSection.style.display = 'none';
+                    chatSection.style.display = 'block'; // Or 'flex' if needed
                     loadChatHistory(subject.id);
                 });
                 subjectsList.appendChild(subjectElement);
@@ -44,14 +60,16 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Load documents for a subject
     async function loadDocuments(subjectId, subjectName) {
-        const response = await fetch(`/subjects/${subjectId}/documents`, {
+        const response = await fetch(`/api/subjects/${subjectId}/documents`, {
             headers: {
                 'Authorization': `Bearer ${localStorage.getItem('token')}`
             }
         });
 
         if (response.ok) {
-            const { data } = await response.json();
+            const {
+                data
+            } = await response.json();
             documentsList.innerHTML = '';
             data.forEach(doc => {
                 const docElement = document.createElement('div');
@@ -64,17 +82,19 @@ document.addEventListener('DOMContentLoaded', () => {
             alert('Failed to load documents.');
         }
     }
-    
+
     // Load chat history for a subject
     async function loadChatHistory(subjectId) {
-        const response = await fetch(`/subjects/${subjectId}/chathistory`, {
+        const response = await fetch(`/api/subjects/${subjectId}/chathistory`, {
             headers: {
                 'Authorization': `Bearer ${localStorage.getItem('token')}`
             }
         });
 
         if (response.ok) {
-            const { data } = await response.json();
+            const {
+                data
+            } = await response.json();
             chatWindow.innerHTML = '';
             data.forEach(message => {
                 const messageElement = document.createElement('div');
@@ -93,7 +113,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const formData = new FormData(newSubjectForm);
         const data = Object.fromEntries(formData.entries());
 
-        const response = await fetch('/subjects', {
+        const response = await fetch('/api/subjects', {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -110,13 +130,24 @@ document.addEventListener('DOMContentLoaded', () => {
             alert(error.error);
         }
     });
+    
+    // Toggle document upload section
+    uploadDocButton.addEventListener('click', () => {
+        if (selectedSubjectId) {
+            const subjectName = document.querySelector(`.subject-item[data-subject-id='${selectedSubjectId}']`).textContent;
+            loadDocuments(selectedSubjectId, subjectName);
+            documentsSection.style.display = documentsSection.style.display === 'none' ? 'block' : 'none';
+        } else {
+            alert("Please select a subject first.");
+        }
+    });
 
     // Upload a new document
     newDocumentForm.addEventListener('submit', async (e) => {
         e.preventDefault();
         const formData = new FormData(newDocumentForm);
-        
-        const response = await fetch(`/subjects/${selectedSubjectId}/documents`, {
+
+        const response = await fetch(`/api/subjects/${selectedSubjectId}/documents`, {
             method: 'POST',
             headers: {
                 'Authorization': `Bearer ${localStorage.getItem('token')}`
@@ -126,7 +157,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (response.ok) {
             newDocumentForm.reset();
-            loadDocuments(selectedSubjectId, documentsHeading.textContent.replace('Documents for ', ''));
+            const subjectName = document.querySelector(`.subject-item[data-subject-id='${selectedSubjectId}']`).textContent;
+            loadDocuments(selectedSubjectId, subjectName);
         } else {
             const error = await response.json();
             alert(error.error);
@@ -135,19 +167,27 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Save chat message
     async function saveChatMessage(subjectId, message, sender) {
-        await fetch(`/subjects/${subjectId}/chathistory`, {
+        await fetch(`/api/subjects/${subjectId}/chathistory`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
                 'Authorization': `Bearer ${localStorage.getItem('token')}`
             },
-            body: JSON.stringify({ message, sender })
+            body: JSON.stringify({
+                message,
+                sender
+            })
         });
     }
 
     // Handle chat form submission
     chatForm.addEventListener('submit', async (e) => {
         e.preventDefault();
+        if (!selectedSubjectId) {
+            alert("Please select a subject to start chatting.");
+            return;
+        }
+
         const message = chatInput.value;
         chatInput.value = '';
 
@@ -158,13 +198,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
         saveChatMessage(selectedSubjectId, message, 'user');
 
-        const response = await fetch(`/subjects/${selectedSubjectId}/query/optimized`, {
+        const response = await fetch(`/api/subjects/${selectedSubjectId}/query/optimized`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
                 'Authorization': `Bearer ${localStorage.getItem('token')}`
             },
-            body: JSON.stringify({ query: message })
+            body: JSON.stringify({
+                query: message
+            })
         });
 
         if (response.ok) {
@@ -175,12 +217,17 @@ document.addEventListener('DOMContentLoaded', () => {
             chatWindow.appendChild(botMessage);
             let botResponse = '';
 
-            reader.read().then(function processText({ done, value }) {
+            reader.read().then(function processText({
+                done,
+                value
+            }) {
                 if (done) {
                     saveChatMessage(selectedSubjectId, botResponse, 'bot');
                     return;
                 }
-                const chunk = decoder.decode(value, { stream: true });
+                const chunk = decoder.decode(value, {
+                    stream: true
+                });
                 botResponse += chunk;
                 botMessage.textContent += chunk;
                 return reader.read().then(processText);

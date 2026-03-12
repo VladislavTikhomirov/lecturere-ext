@@ -5,7 +5,9 @@
   "description": "Scrapes the current Canvas page and sends it to a local backend.",
   "permissions": [
     "activeTab",
-    "scripting"
+    "scripting",
+    "storage",
+    "tabs"
   ],
   "host_permissions": [
     "http://localhost:*/*",
@@ -19,5 +21,14 @@
   },
   "icons": {
     "16": "icons/icon16.png"
-  }
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://localhost:3000/*"],
+      "js": ["content.js"]
+    }
+  ]
 }

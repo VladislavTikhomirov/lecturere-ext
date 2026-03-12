@@ -6,6 +6,8 @@ const nodemailer = require('nodemailer');
 const jwt = require('jsonwebtoken');
 const multer = require('multer');
 const fs = require('fs');
+const fetch = require('node-fetch');
+const FormData = require('form-data');
 require('dotenv').config();
 
 const app = express();
@@ -269,12 +271,12 @@ function verifyToken(req, res, next) {
 }
 
 // Route for the account page
-app.get('/account', verifyToken, (req, res) => {
+app.get('/account', (req, res) => {
     res.sendFile(path.join(__dirname, 'public', 'account.html'));
 });
 
 // Route for the subjects page
-app.get('/subjects', verifyToken, (req, res) => {
+app.get('/subjects', (req, res) => {
     res.sendFile(path.join(__dirname, 'public', 'subjects.html'));
 });
 
@@ -372,7 +374,7 @@ app.post('/account/password', verifyToken, (req, res) => {
 });
 
 // Get all subjects for the logged-in user
-app.get('/subjects', verifyToken, (req, res) => {
+app.get('/api/subjects', verifyToken, (req, res) => {
     const sql = "SELECT * FROM subjects WHERE user_id = ?";
     db.all(sql, [req.authData.id], (err, rows) => {
         if (err) {
@@ -387,7 +389,7 @@ app.get('/subjects', verifyToken, (req, res) => {
 });
 
 // Create a new subject
-app.post('/subjects', verifyToken, (req, res) => {
+app.post('/api/subjects', verifyToken, (req, res) => {
     const { name } = req.body;
     const sql = `INSERT INTO subjects (user_id, name) VALUES (?,?)`;
     
@@ -404,7 +406,7 @@ app.post('/subjects', verifyToken, (req, res) => {
 });
 
 // Get all documents for a specific subject
-app.get('/subjects/:id/documents', verifyToken, (req, res) => {
+app.get('/api/subjects/:id/documents', verifyToken, (req, res) => {
     const sql = "SELECT * FROM documents WHERE subject_id = ?";
     db.all(sql, [req.params.id], (err, rows) => {
         if (err) {
@@ -419,7 +421,7 @@ app.get('/subjects/:id/documents', verifyToken, (req, res) => {
 });
 
 // Upload a new document to a subject
-app.post('/subjects/:id/documents', verifyToken, upload.single('document'), (req, res) => {
+app.post('/api/subjects/:id/documents', verifyToken, upload.single('document'), (req, res) => {
     const { file } = req;
     if (!file) {
         return res.status(400).json({"error": "Please upload a file"});
@@ -428,20 +430,46 @@ app.post('/subjects/:id/documents', verifyToken, upload.single('document'), (req
     const sql = `INSERT INTO documents (subject_id, file_name, file_path) VALUES (?,?,?)`;
     const params = [req.params.id, file.originalname, file.path];
 
-    db.run(sql, params, function(err) {
+    db.run(sql, params, async function(err) {
         if (err) {
             res.status(400).json({"error": err.message});
             return;
         }
-        res.json({
-            "message": "success",
-            "data": { id: this.lastID }
-        });
+
+        const documentId = this.lastID;
+
+        // Now, trigger ingestion in the Python backend
+        try {
+            const form = new FormData();
+            form.append('file', fs.createReadStream(file.path), file.originalname);
+
+            const pythonResponse = await fetch(`http://127.0.0.1:8000/subjects/${req.params.id}/uploadfile/`, {
+                method: 'POST',
+                body: form,
+                headers: form.getHeaders(),
+            });
+
+            if (!pythonResponse.ok) {
+                // If the python script fails, we might want to roll back the DB insert,
+                // but for now, we'll just log the error and inform the client.
+                console.error(`Python ingestion failed: ${await pythonResponse.text()}`);
+                return res.status(500).json({ "error": "Backend processing failed." });
+            }
+
+            res.json({
+                "message": "success",
+                "data": { id: documentId }
+            });
+
+        } catch (error) {
+            console.error('Error proxying to python backend for ingestion:', error);
+            res.status(500).json({ "error": "Failed to trigger backend processing." });
+        }
     });
 });
 
 // Get chat history for a subject
-app.get('/subjects/:id/chathistory', verifyToken, (req, res) => {
+app.get('/api/subjects/:id/chathistory', verifyToken, (req, res) => {
     const sql = "SELECT * FROM chat_history WHERE subject_id = ? AND user_id = ? ORDER BY timestamp ASC";
     db.all(sql, [req.params.id, req.authData.id], (err, rows) => {
         if (err) {
@@ -456,7 +484,7 @@ app.get('/subjects/:id/chathistory', verifyToken, (req, res) => {
 });
 
 // Save a new chat message
-app.post('/subjects/:id/chathistory', verifyToken, (req, res) => {
+app.post('/api/subjects/:id/chathistory', verifyToken, (req, res) => {
     const { message, sender } = req.body;
     const sql = `INSERT INTO chat_history (subject_id, user_id, message, sender) VALUES (?,?,?,?)`;
     const params = [req.params.id, req.authData.id, message, sender];
@@ -471,6 +499,33 @@ app.post('/subjects/:id/chathistory', verifyToken, (req, res) => {
             "data": { id: this.lastID }
         });
     });
+});
+
+// Proxy for optimized query
+app.post('/api/subjects/:id/query/optimized', verifyToken, async (req, res) => {
+    const { id } = req.params;
+    const { query } = req.body;
+
+    try {
+        const pythonResponse = await fetch(`http://127.0.0.1:8000/subjects/${id}/query/optimized`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ query }),
+        });
+
+        if (!pythonResponse.ok) {
+            throw new Error(`HTTP error! status: ${pythonResponse.status}`);
+        }
+
+        res.setHeader('Content-Type', 'text/event-stream');
+        pythonResponse.body.pipe(res);
+
+    } catch (error) {
+        console.error('Error proxying to python backend:', error);
+        res.status(500).json({ "error": "Failed to query the backend." });
+    }
 });
 
 // Debug route to get all users

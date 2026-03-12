@@ -16,9 +16,8 @@
         </nav>
     </header>
 
-    <main>
-        <section id="subjects">
-            <h2>Subjects</h2>
+    <div class="workspace-container">
+        <aside class="sidebar">
             <div id="subjects-list"></div>
             <div id="create-subject-form">
                 <h3>Create New Subject</h3>
@@ -27,29 +26,35 @@
                     <button type="submit">Create Subject</button>
                 </form>
             </div>
-        </section>
+        </aside>
 
-        <section id="documents" style="display: none;">
-            <h2 id="documents-heading">Documents</h2>
-            <div id="documents-list"></div>
-            <div id="upload-document-form">
-                <h3>Upload Document</h3>
-                <form id="new-document-form" enctype="multipart/form-data">
-                    <input type="file" name="document" required>
-                    <button type="submit">Upload</button>
-                </form>
-            </div>
-        </section>
-
-        <section id="chat-section" style="display: none;">
-            <h2 id="chat-heading">Chat</h2>
-            <div id="chat-window"></div>
-            <form id="chat-form">
-                <input type="text" id="chat-input" placeholder="Ask a question..." required>
-                <button type="submit">Send</button>
-            </form>
-        </section>
-    </main>
+        <main class="chat-area">
+            <section id="chat-section">
+                <div id="chat-window-container">
+                    <div id="chat-window"></div>
+                </div>
+                <div id="chat-input-container">
+                    <form id="chat-form">
+                        <button type="button" id="upload-doc-button" class="upload-button">+</button>
+                        <input type="text" id="chat-input" placeholder="Ask a question..." required>
+                        <button type="submit">Send</button>
+                    </form>
+                </div>
+            </section>
+            
+            <section id="documents" style="display: none;">
+                <h2 id="documents-heading">Documents</h2>
+                <div id="documents-list"></div>
+                <div id="upload-document-form">
+                    <h3>Upload Document</h3>
+                    <form id="new-document-form" enctype="multipart/form-data">
+                        <input type="file" name="document" required>
+                        <button type="submit">Upload</button>
+                    </form>
+                </div>
+            </section>
+        </main>
+    </div>
 
     <footer>
         <p>&copy; 2026 Lecturer. All rights reserved.</p>
