@@ -40,48 +40,39 @@ function showMainView(subject) {
 }
 
 // --- Session Handling ---
-function handleInvalidToken() {
-    chrome.storage.local.remove(['token', 'selectedSubject'], () => {
+function handleSessionExpired() {
+    chrome.storage.local.remove('selectedSubject', () => {
         alert("Your session has expired. Please log in again.");
         showLoginView();
     });
 }
 
 // --- Initial Check ---
-function initialize() {
-    chrome.storage.local.get(['token', 'selectedSubject'], function(result) {
-        if (result.token) {
-            if (result.selectedSubject) {
-                showMainView(result.selectedSubject);
-            } else {
-                showSubjectView();
-            }
-        } else {
-            // If no token in storage, try to get it from the active tab (the website)
-            chrome.tabs.query({ active: true, currentWindow: true }, function(tabs) {
-                if (tabs[0] && tabs[0].url.startsWith('http://localhost:3000')) {
-                    chrome.tabs.sendMessage(tabs[0].id, { action: 'getToken' }, function(response) {
-                        if (chrome.runtime.lastError) {
-                            // Could happen if the content script is not injected yet
-                            console.log("Could not establish connection. Assuming not logged in.");
-                            showLoginView();
-                            return;
-                        }
+async function initialize() {
+    try {
+        const response = await fetch("http://localhost:3000/api/session", {
+            credentials: 'include' // Important for sending cookies
+        });
 
-                        if (response && response.token) {
-                            chrome.storage.local.set({ token: response.token }, () => {
-                                showSubjectView();
-                            });
-                        } else {
-                            showLoginView();
-                        }
-                    });
+        if (response.ok) {
+            // Session is valid
+            chrome.storage.local.get('selectedSubject', function(result) {
+                if (result.selectedSubject) {
+                    showMainView(result.selectedSubject);
                 } else {
-                    showLoginView();
+                    showSubjectView();
                 }
             });
+        } else {
+            // Session is not valid or expired
+            showLoginView();
         }
-    });
+    } catch (error) {
+        // Server is likely not running
+        console.error("Error checking session:", error);
+        alert("Could not connect to the server. Please ensure it is running.");
+        showLoginView();
+    }
 }
 
 initialize();
@@ -98,6 +89,7 @@ loginBtn.addEventListener("click", async () => {
             headers: {
                 "Content-Type": "application/json"
             },
+            credentials: 'include', // Important for receiving cookies
             body: JSON.stringify({
                 email,
                 password
@@ -105,10 +97,8 @@ loginBtn.addEventListener("click", async () => {
         });
 
         if (response.ok) {
-            const data = await response.json();
-            chrome.storage.local.set({ token: data.token }, () => {
-                showSubjectView();
-            });
+            // No need to handle token, the browser stores the cookie
+            showSubjectView();
         } else {
             const error = await response.json();
             alert(error.error);
@@ -135,47 +125,38 @@ forgotPasswordLink.addEventListener("click", (e) => {
 
 // --- Subject Handling ---
 async function loadSubjects() {
-    chrome.storage.local.get('token', async function(result) {
-        if (!result.token) {
-            handleInvalidToken();
-            return;
-        }
+    try {
+        const response = await fetch("http://localhost:3000/api/subjects", {
+            credentials: 'include' // Send cookies
+        });
 
-        try {
-            const response = await fetch("http://localhost:3000/api/subjects", {
-                headers: {
-                    'Authorization': `Bearer ${result.token}`
-                }
-            });
-
-            if (response.ok) {
-                const {
-                    data
-                } = await response.json();
-                popupSubjectsList.innerHTML = '';
-                data.forEach(subject => {
-                    const subjectElement = document.createElement('div');
-                    subjectElement.classList.add('popup-subject-item');
-                    subjectElement.textContent = subject.name;
-                    subjectElement.addEventListener('click', () => {
-                        chrome.storage.local.set({
-                            selectedSubject: subject
-                        }, () => {
-                            showMainView(subject);
-                        });
+        if (response.ok) {
+            const {
+                data
+            } = await response.json();
+            popupSubjectsList.innerHTML = '';
+            data.forEach(subject => {
+                const subjectElement = document.createElement('div');
+                subjectElement.classList.add('popup-subject-item');
+                subjectElement.textContent = subject.name;
+                subjectElement.addEventListener('click', () => {
+                    chrome.storage.local.set({
+                        selectedSubject: subject
+                    }, () => {
+                        showMainView(subject);
                     });
-                    popupSubjectsList.appendChild(subjectElement);
                 });
-            } else if (response.status === 401 || response.status === 403) {
-                handleInvalidToken();
-            } else {
-                alert('Failed to load subjects.');
-            }
-        } catch (error) {
-            alert("Error loading subjects. Is the server running?");
-            console.error("Error:", error);
+                popupSubjectsList.appendChild(subjectElement);
+            });
+        } else if (response.status === 401 || response.status === 403) {
+            handleSessionExpired();
+        } else {
+            alert('Failed to load subjects.');
         }
-    });
+    } catch (error) {
+        alert("Error loading subjects. Is the server running?");
+        console.error("Error:", error);
+    }
 }
 
 backToSubjectsBtn.addEventListener("click", () => {
@@ -186,25 +167,28 @@ backToSubjectsBtn.addEventListener("click", () => {
 // --- Helper function for uploading a single file ---
 async function uploadFile(file, subjectId) {
     const formData = new FormData();
-    formData.append("file", file);
+    formData.append("document", file); // The server expects the field name to be 'document'
 
     try {
-        const response = await fetch(`http://127.0.0.1:8000/subjects/${subjectId}/uploadfile/`, {
+        // This endpoint is on the Node.js server which now acts as a proxy
+        const response = await fetch(`http://localhost:3000/api/subjects/${subjectId}/documents`, {
             method: "POST",
+            credentials: 'include', // Send auth cookie
             body: formData,
         });
+
         if (!response.ok) {
             const errorData = await response.json().catch(() => ({
-                detail: "Unknown error"
+                error: "Unknown upload error"
             }));
-            throw new Error(`Server error: ${errorData.detail}`);
+            throw new Error(`Server error: ${errorData.error}`);
         }
         const data = await response.json();
         console.log("Upload successful:", data);
         return data;
     } catch (error) {
         console.error("Upload error:", error);
-        throw new Error(`Failed to upload ${file.name}. Make sure the backend is running.`);
+        throw new Error(`Failed to upload ${file.name}. Make sure both servers are running.`);
     }
 }
 
@@ -314,7 +298,7 @@ fileInput.addEventListener("change", async (event) => {
 
         try {
             const data = await uploadFile(file, result.selectedSubject.id);
-            alert(`File uploaded successfully! Chunks created: ${data.chunk_count}`);
+            alert(`File uploaded successfully!`);
             answerDiv.innerText = `Successfully uploaded ${file.name}.`;
         } catch (error) {
             alert(error.message);
@@ -336,11 +320,13 @@ queryBtn.addEventListener("click", async () => {
         answerDiv.innerText = "Thinking...";
 
         try {
-            const response = await fetch(`http://127.0.0.1:8000/subjects/${result.selectedSubject.id}/query/optimized`, {
+            // Corrected to use the Node.js proxy endpoint
+            const response = await fetch(`http://localhost:3000/api/subjects/${result.selectedSubject.id}/query/optimized`, {
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json"
                 },
+                credentials: 'include', // Send auth cookie
                 body: JSON.stringify({
                     query: query
                 }),
@@ -348,7 +334,7 @@ queryBtn.addEventListener("click", async () => {
 
             if (!response.ok) {
                 if (response.status === 401 || response.status === 403) {
-                    handleInvalidToken();
+                    handleSessionExpired();
                 } else {
                     throw new Error(`HTTP error! status: ${response.status}`);
                 }

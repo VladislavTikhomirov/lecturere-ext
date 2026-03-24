@@ -4,50 +4,45 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Lecturer - Register</title>
-    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="modern.css">
 </head>
 <body>
-    <header>
-        <h1><a href="/">Canvas-Crawler.AI</a></h1>
-    </header>
+    <nav class="nav">
+        <a href="/">Lecturer.AI</a>
+        <div>
+            <a href="/login">Login</a>
+        </div>
+    </nav>
 
-    <main>
-        <section id="register">
-            <h2>Create Account</h2>
-            <form id="register-form">
-                <div class="input-group">
+    <div class="main-content">
+        <div class="form-container">
+            <section id="register">
+                <h2>Create Account</h2>
+                <form id="register-form" class="form-group">
                     <label for="firstname">First Name</label>
                     <input type="text" id="firstname" name="firstname" required>
-                </div>
-                <div class="input-group">
                     <label for="lastname">Last Name</label>
                     <input type="text" id="lastname" name="lastname" required>
-                </div>
-                <div class="input-group">
                     <label for="email">Email</label>
                     <input type="email" id="email" name="email" required>
-                </div>
-                <div class="input-group">
                     <label for="password">Password</label>
                     <input type="password" id="password" name="password" required>
                     <div id="password-strength-error" class="password-strength-error"></div>
-                </div>
-                <div class="input-group checkbox-group">
-                    <input type="checkbox" id="marketing" name="marketing">
-                    <label for="marketing">I'd like to receive marketing communications.</label>
-                </div>
-                <div class="input-group checkbox-group">
-                    <input type="checkbox" id="terms" name="terms" required>
-                    <label for="terms">I have read and agree to the <a href="#">Terms & Conditions</a> and our <a href="#">Privacy Policy</a>.</label>
-                </div>
-                <button type="submit">Create Account</button>
-            </form>
-        </section>
-        <section id="verify" style="display: none;">
-            <h2>Verify Your Email</h2>
-            <p>An email with a verification code has been sent to your email address.</p>
-            <form id="verify-form">
-                <div class="input-group">
+                    <div class="checkbox-group">
+                        <input type="checkbox" id="marketing" name="marketing">
+                        <label for="marketing">I'd like to receive marketing communications.</label>
+                    </div>
+                    <div class="checkbox-group">
+                        <input type="checkbox" id="terms" name="terms" required>
+                        <label for="terms">I agree to the <a href="#">Terms & Conditions</a>.</label>
+                    </div>
+                    <button type="submit" class="btn">Create Account</button>
+                </form>
+            </section>
+            <section id="verify" style="display: none;">
+                <h2>Verify Your Email</h2>
+                <p class="secondary-text">An email with a verification code has been sent to your email address.</p>
+                <form id="verify-form" class="form-group">
                     <label for="otp">Verification Code</label>
                     <div class="otp-input-container">
                         <input type="text" class="otp-input" maxlength="1">
@@ -57,15 +52,19 @@
                         <input type="text" class="otp-input" maxlength="1">
                         <input type="text" class="otp-input" maxlength="1">
                     </div>
+                    <button type="submit" class="btn">Verify</button>
+                </form>
+                <div class="secondary-action">
+                    <a href="#" id="resendCode">Resend Code</a>
+                    <span id="countdown" style="display: none;"></span>
                 </div>
-                <button type="submit">Verify</button>
-            </form>
-            <div class="secondary-action">
-                <a href="#" id="resendCode">Resend Code</a>
-                <span id="countdown" style="display: none;"></span>
-            </div>
-        </section>
-    </main>
+            </section>
+        </div>
+    </div>
+
+    <footer class="footer">
+        <p>&copy; 2026 Lecturer. All rights reserved.</p>
+    </footer>
 
     <script src="script.js"></script>
 </body>

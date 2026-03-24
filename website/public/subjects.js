@@ -26,7 +26,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Fetch and display subjects
     async function loadSubjects() {
-        const response = await fetch('/api/subjects', {
+        const response = await fetch('http://127.0.0.1:8000/api/subjects', {
             headers: {
                 'Authorization': `Bearer ${localStorage.getItem('token')}`
             }
@@ -60,7 +60,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Load documents for a subject
     async function loadDocuments(subjectId, subjectName) {
-        const response = await fetch(`/api/subjects/${subjectId}/documents`, {
+        const response = await fetch(`http://127.0.0.1:8000/api/subjects/${subjectId}/documents`, {
             headers: {
                 'Authorization': `Bearer ${localStorage.getItem('token')}`
             }
@@ -85,7 +85,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Load chat history for a subject
     async function loadChatHistory(subjectId) {
-        const response = await fetch(`/api/subjects/${subjectId}/chathistory`, {
+        const response = await fetch(`http://127.0.0.1:8000/api/subjects/${subjectId}/chathistory`, {
             headers: {
                 'Authorization': `Bearer ${localStorage.getItem('token')}`
             }
@@ -113,7 +113,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const formData = new FormData(newSubjectForm);
         const data = Object.fromEntries(formData.entries());
 
-        const response = await fetch('/api/subjects', {
+        const response = await fetch('http://127.0.0.1:8000/api/subjects', {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -145,9 +145,11 @@ document.addEventListener('DOMContentLoaded', () => {
     // Upload a new document
     newDocumentForm.addEventListener('submit', async (e) => {
         e.preventDefault();
-        const formData = new FormData(newDocumentForm);
+        const formData = new FormData();
+        const fileField = document.querySelector('input[type="file"]');
+        formData.append('file', fileField.files[0]);
 
-        const response = await fetch(`/api/subjects/${selectedSubjectId}/documents`, {
+        const response = await fetch(`http://127.0.0.1:8000/api/subjects/${selectedSubjectId}/documents`, {
             method: 'POST',
             headers: {
                 'Authorization': `Bearer ${localStorage.getItem('token')}`
@@ -167,7 +169,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Save chat message
     async function saveChatMessage(subjectId, message, sender) {
-        await fetch(`/api/subjects/${subjectId}/chathistory`, {
+        await fetch(`http://127.0.0.1:8000/api/subjects/${subjectId}/chathistory`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -198,7 +200,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         saveChatMessage(selectedSubjectId, message, 'user');
 
-        const response = await fetch(`/api/subjects/${selectedSubjectId}/query/optimized`, {
+        const response = await fetch(`http://127.0.0.1:8000/subjects/${selectedSubjectId}/query/optimized`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',

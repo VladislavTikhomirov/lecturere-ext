@@ -4,136 +4,98 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Lecturer - Home</title>
-    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="modern.css">
 </head>
 <body>
-    <header>
-        <h1>Canvas-Crawler.AI</h1>
-        <nav>
-            <a href="#about-project">About</a>
-            <a href="#about-me">Creator</a>
-            <a href="#features">Features</a>
-            <a href="#docs">Documentation</a>
-            <a href="#dependencies">Dependencies</a>
-            <a href="/login" id="login-button" class="cta-button">Login</a>
-            <a href="/register" id="register-button" class="cta-button">Register</a>
-            <a href="/subjects" id="go-to-chat-link" class="cta-button" style="display: none;">Go to Chat</a>
-            <a href="/account" id="account-link" class="cta-button account-icon" style="display: none;"></a>
-            <a href="#" id="logout-button" class="cta-button" style="display: none;">Logout</a>
-        </nav>
-    </header>
+    <div class="bg-shape shape1"></div>
+    <div class="bg-shape shape2"></div>
+    <div class="bg-shape shape3"></div>
 
-    <main>
-        <section id="hero">
-            <div class="hero-content">
-                <h2>Canvas Crawler</h2>
-                <p>An intelligent tool to transform your university course materials into a searchable, interactive knowledge base.</p>
-            </div>
-        </section>
+    <nav class="nav">
+        <a href="/">Lecturer.AI</a>
+        <div>
+            <a href="/login" id="login-button">Login</a>
+            <a href="/register" id="register-button">Register</a>
+            <a href="/subjects" id="go-to-chat-link" style="display: none;">Chat</a>
+            <a href="/account" id="account-link" style="display: none;">Account</a>
+            <a href="#" id="logout-button" style="display: none;">Logout</a>
+        </div>
+    </nav>
 
-        <section id="about-project">
-            <h2>About The Project</h2>
-            <p>
-                The Canvas Crawler is a sophisticated tool designed to automate the collection and processing of educational materials from the Canvas Learning Management System. At its core, the crawler navigates through course pages, identifies document links (PDFs, PowerPoints, etc.), and intelligently extracts their content. This data is then fed into a Retrieval-Augmented Generation (RAG) pipeline, which chunks the text, creates vector embeddings, and stores it in a searchable database.
-            </p>
-            <p>
-                The result is a personal, queryable knowledge base for your studies. Instead of manually searching through lecture slides and readings, you can ask questions in natural language and receive synthesized answers drawn directly from your course materials. This AI-powered assistant helps you find information faster, understand complex topics, and connect ideas across different documents.
-            </p>
-            <div class="cta-container">
-                <a href="[Insert Git Repo Link]" class="cta-button">GitHub Repository</a>
-                <a href="[Insert GoFundMe Link]" class="cta-button secondary">Support My Work</a>
-            </div>
-        </section>
+    <div class="main-content">
+        <div class="container">
+            <section class="welcome-section">
+                <h2>Welcome to Lecturer.AI</h2>
+            </section>
+            <section class="hero">
+                <h1>Transform Your Learning</h1>
+                <p>An intelligent tool to turn your university course materials into a searchable, interactive knowledge base.</p>
+                <a href="/register" class="btn">Get Started</a>
+            </section>
 
-        <section id="about-me">
-            <h2>About Me</h2>
-            <div class="about-me-content">
-                <img src="vlad.jpeg" alt="Creator Photo" class="creator-photo">
-                <p>
-                    I am a student at Kingston University with a passion for building tools that make learning more effective and accessible. This project was born from a desire to streamline my own study workflow and leverage modern AI to get the most out of my course content.
-                </p>
-            </div>
-        </section>
-                
-        <section id="features">
-            <h2>Explore Our Features</h2>
-            <div class="feature-list">
-                <div class="feature-item">
-                    <h3>Generative AI Chat</h3>
-                    <p>Ask questions in natural language and receive synthesized answers drawn directly from your uploaded course materials. Our AI assistant helps you understand complex topics and connect ideas across different documents.</p>
-                </div>
-                <div class="feature-item">
-                    <h3>Integrated Google Searching</h3>
-                    <p>If your documents don't contain the answer, our system can automatically fall back to Google Search, bringing you the most relevant information from the web to complement your local knowledge base.</p>
-                </div>
-                <div class="feature-item">
-                    <h3>Unlimited Document Uploads</h3>
-                    <p>Build a comprehensive knowledge base by uploading as many PDFs, PowerPoint presentations, and text documents as you need. There are no limits on the amount of information you can store.</p>
-                </div>
-                <div class="feature-item">
-                    <h3>Intelligent Web Crawler</h3>
-                    <p>Our browser extension includes a powerful web crawler that can automatically find and ingest all relevant documents from a university course page (like Canvas), saving you time and effort.</p>
+            <div class="bento-container">
+                <div class="bento-scroll-wrapper">
+                    <div id="get-started-prompt" style="opacity: 0;">
+                        <p>Get started below</p>
+                        <div class="arrow"></div>
+                    </div>
+                    <section class="bento-grid">
+                        <div class="bento-item">
+                            <h2>Rethinking Education</h2>
+                            <p>Not an <span class="keyword">answer bot</span>. A <span class="keyword">learning assistant</span> to help you ask better questions.</p>
+                        </div>
+                        <svg class="arrow-connector" width="100" height="100" viewBox="0 0 100 100">
+                            <path class="arrow-path" d="M 5,50 C 50,0 50,100 95,50" stroke="white" stroke-width="2" fill="none" />
+                        </svg>
+                        <div class="bento-item">
+                            <h2>Ethical AI</h2>
+                            <p>Promotes <span class="keyword">critical thinking</span>, not just answers. Augment your <span class="keyword">intelligence</span>.</p>
+                        </div>
+                        <svg class="arrow-connector" width="100" height="100" viewBox="0 0 100 100">
+                            <path class="arrow-path" d="M 5,50 C 50,0 50,100 95,50" stroke="white" stroke-width="2" fill="none" />
+                        </svg>
+                        <div class="bento-item">
+                            <h3>Personal AI Tutor</h3>
+                            <p>Your built-in teacher to <span class="keyword">synthesize</span> information and connect ideas. A partner in your <span class="keyword">education</span>.</p>
+                        </div>
+                        <svg class="arrow-connector" width="100" height="100" viewBox="0 0 100 100">
+                            <path class="arrow-path" d="M 5,50 C 50,0 50,100 95,50" stroke="white" stroke-width="2" fill="none" />
+                        </svg>
+                        <div class="bento-item">
+                            <h3>Beyond Memorization</h3>
+                            <p>The future is <span class="keyword">comprehension</span>, not memorization. Build a true <span class="keyword">knowledge base</span>.</p>
+                        </div>
+                    </section>
                 </div>
             </div>
-        </section>
 
-        <section id="docs">
-            <h2>Documentation</h2>
-            <div class="doc-section">
-                <h3>Installation Guide</h3>
-                <p>To get started with the Canvas Crawler, you'll need to have Node.js and Python installed on your system. First, clone the repository from GitHub. Then, navigate to the `website` directory and run `npm install` to install the necessary Node.js packages. Next, navigate to the `backend` directory, create a Python virtual environment, and run `pip install -r requirements.txt` to install the Python dependencies.</p>
-                <pre><code>git clone [Insert Git Repo Link]
+            <section id="docs" class="bento-item">
+                <h2>Documentation</h2>
+                <div class="doc-section">
+                    <h3>Installation Guide</h3>
+                    <p>To get started with the Canvas Crawler, you'll need to have Node.js and Python installed on your system. First, clone the repository from GitHub. Then, navigate to the `website` directory and run `npm install` to install the necessary Node.js packages. Next, navigate to the `backend` directory, create a Python virtual environment, and run `pip install -r requirements.txt` to install the Python dependencies.</p>
+                    <pre><code>git clone [Insert Git Repo Link]
 cd canvas-crawler/website
 npm install
 cd ../backend
 python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt</code></pre>
-            </div>
-            <div class="doc-section">
-                <h3>Configuration Steps</h3>
-                <p>The system requires configuration for the email service (for user authentication) and optionally for the web fallback search. In the `website` directory, create a `.env` file and populate it with your SMTP credentials. In the `backend` directory, create a `.env` file and add your Tavily API key for the web search fallback.</p>
-            </div>
-            <div class="doc-section">
-                <h3>Basic Usage</h3>
-                <p>First, run the backend server from the `backend` directory using `uvicorn main:app --reload`. Then, run the website server from the `website` directory using `node server.js`. Load the extension in Chrome via `chrome://extensions` by selecting the `canvas-crawler` directory. Once logged in, navigate to a Canvas page and use the extension to crawl for documents or ask questions directly.</p>
-            </div>
-        </section>
+                </div>
+            </section>
 
-        <section id="dependencies">
-            <h2>Dependencies</h2>
-            <ul class="dependency-list">
-                <li>
-                    <strong>Express.js:</strong> A minimal and flexible Node.js web application framework that provides a robust set of features for web and mobile applications. Used here to build the authentication API.
-                </li>
-                <li>
-                    <strong>Nodemailer:</strong> A module for Node.js applications to allow easy as cake email sending. It's used for sending verification and password reset emails.
-                </li>
-                <li>
-                    <strong>bcrypt:</strong> A library to help you hash passwords. Essential for securely storing user credentials.
-                </li>
-                <li>
-                    <strong>SQLite3:</strong> The Node.js driver for the SQLite database. Used for storing user account information in a simple, file-based database.
-                </li>
-                <li>
-                    <strong>Puppeteer / Cheerio:</strong> (Example) Libraries for controlling a headless Chrome browser or for parsing HTML, respectively. Essential for web crawling tasks to navigate pages and extract content.
-                </li>
-                <li>
-                    <strong>FastAPI (Python):</strong> A modern, fast (high-performance), web framework for building APIs with Python 3.7+ based on standard Python type hints. Used for the RAG backend.
-                </li>
-                <li>
-                    <strong>LanceDB (Python):</strong> An open-source, serverless vector database for AI applications that's designed for performance and ease of use. Used to store document embeddings.
-                </li>
-            </ul>
-        </section>
-    </main>
+            <section class="bento-item about-me-bottom">
+                <h2>About Me</h2>
+                <p>I am a student at Kingston University with a passion for building tools that make learning more effective. This project was born from a desire to streamline my own study workflow.</p>
+            </section>
+        </div>
+    </div>
 
-    <footer>
+    <footer class="footer">
         <p>&copy; 2026 Lecturer. All rights reserved.</p>
     </footer>
 
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js"></script>
     <script src="script.js"></script>
+    <script src="animations.js"></script>
 </body>
 </html>

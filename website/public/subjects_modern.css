@@ -1,0 +1,51 @@
+
+.workspace-container {
+    display: grid;
+    grid-template-columns: 250px 1fr 250px;
+    gap: 24px;
+    width: 90%;
+    max-width: 1400px;
+    margin: 2rem 0;
+    height: calc(100vh - 120px);
+}
+
+.sidebar, .documents-sidebar {
+    display: flex;
+    flex-direction: column;
+}
+
+#subjects-list, #documents-list {
+    flex-grow: 1;
+    overflow-y: auto;
+    margin-bottom: 1rem;
+}
+
+.chat-area {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+}
+
+#chat-window {
+    flex-grow: 1;
+    overflow-y: auto;
+    padding: 1rem;
+    background-color: var(--primary-bg);
+    border-radius: 12px;
+    margin-bottom: 1rem;
+}
+
+#chat-form {
+    display: flex;
+    gap: 1rem;
+}
+
+#chat-input {
+    flex-grow: 1;
+    padding: 0.8rem;
+    background-color: var(--primary-bg);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    color: var(--primary-text);
+    font-size: 1rem;
+}

@@ -283,11 +283,8 @@ async def run_fallback_pipeline(initial_query: str, tavily_api_key: str) -> Asyn
     async for chunk in final_answer_stream:
         yield chunk
 
-# --- Example Usage ---
 async def main():
     """Example of how to run the fallback pipeline."""
-    # IMPORTANT: Replace with your actual Tavily API key
-    # You can get one from https://tavily.com
     TAVILY_API_KEY = os.environ.get("TAVILY_API_KEY", "YOUR_API_KEY")
     
     test_query = "latest research on Mixture of Experts (MoE) in LLMs"

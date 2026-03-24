@@ -6,3 +6,5 @@
 /__pycache__
 /website/.env
 /website/public/vlad.jpeg
+/plan.txt
+/agent_feedback.txt

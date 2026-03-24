@@ -4,59 +4,51 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Subjects - Lecturer</title>
-    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="modern.css">
+    <link rel="stylesheet" href="subjects_modern.css">
 </head>
 <body>
-    <header>
-        <h1>Canvas-Crawler.AI</h1>
-        <nav>
-            <a href="/">Home</a>
+    <nav class="nav">
+        <a href="/">Lecturer.AI</a>
+        <div>
             <a href="/account">Account</a>
-            <a href="#" id="logout-button" class="cta-button">Logout</a>
-        </nav>
-    </header>
+            <a href="#" id="logout-button">Logout</a>
+        </div>
+    </nav>
 
-    <div class="workspace-container">
-        <aside class="sidebar">
-            <div id="subjects-list"></div>
-            <div id="create-subject-form">
-                <h3>Create New Subject</h3>
-                <form id="new-subject-form">
-                    <input type="text" name="name" placeholder="Subject Name" required>
-                    <button type="submit">Create Subject</button>
+    <div class="main-content">
+        <div class="workspace-container">
+            <aside class="sidebar bento-item">
+                <div id="subjects-list"></div>
+                <form id="new-subject-form" class="form-group">
+                    <label for="subject-name">New Subject</label>
+                    <input type="text" id="subject-name" name="name" placeholder="Subject Name" required>
+                    <button type="submit" class="btn">Create</button>
                 </form>
-            </div>
-        </aside>
+            </aside>
 
-        <main class="chat-area">
-            <section id="chat-section">
-                <div id="chat-window-container">
-                    <div id="chat-window"></div>
-                </div>
-                <div id="chat-input-container">
-                    <form id="chat-form">
-                        <button type="button" id="upload-doc-button" class="upload-button">+</button>
-                        <input type="text" id="chat-input" placeholder="Ask a question..." required>
-                        <button type="submit">Send</button>
-                    </form>
-                </div>
-            </section>
-            
-            <section id="documents" style="display: none;">
+            <main class="chat-area bento-item">
+                <div id="chat-window"></div>
+                <form id="chat-form">
+                    <button type="button" id="upload-doc-button" class="btn btn-secondary">+</button>
+                    <input type="text" id="chat-input" placeholder="Ask a question..." required>
+                    <button type="submit" class="btn">Send</button>
+                </form>
+            </main>
+
+            <aside class="documents-sidebar bento-item">
                 <h2 id="documents-heading">Documents</h2>
                 <div id="documents-list"></div>
-                <div id="upload-document-form">
-                    <h3>Upload Document</h3>
-                    <form id="new-document-form" enctype="multipart/form-data">
-                        <input type="file" name="document" required>
-                        <button type="submit">Upload</button>
-                    </form>
-                </div>
-            </section>
-        </main>
+                <form id="new-document-form" class="form-group" enctype="multipart/form-data">
+                    <label for="document-upload">Upload Document</label>
+                    <input type="file" id="document-upload" name="document" required>
+                    <button type="submit" class="btn">Upload</button>
+                </form>
+            </aside>
+        </div>
     </div>
 
-    <footer>
+    <footer class="footer">
         <p>&copy; 2026 Lecturer. All rights reserved.</p>
     </footer>
 

@@ -8,6 +8,8 @@ const multer = require('multer');
 const fs = require('fs');
 const fetch = require('node-fetch');
 const FormData = require('form-data');
+const cookieParser = require('cookie-parser');
+const cors = require('cors');
 require('dotenv').config();
 
 const app = express();
@@ -30,8 +32,18 @@ const storage = multer.diskStorage({
 
 const upload = multer({ storage: storage });
 
+// IMPORTANT: For production, you should replace 'http://localhost:3000'
+// and 'null' (for the extension) with your specific frontend and extension origins.
+const corsOptions = {
+    origin: ['http://localhost:3000', 'null'], // 'null' is often the origin for file-based chrome extensions
+    credentials: true, // This is important for cookies
+};
+
+app.use(cors(corsOptions));
 app.use(express.static('public'));
 app.use(express.json());
+app.use(cookieParser());
+
 
 // Create a nodemailer transporter
 // Make sure to set the following in your .env file:
@@ -180,7 +192,13 @@ app.post('/verify', (req, res) => {
             }).catch(emailError => {});
             
             const token = jwt.sign({ id: row.id, email: row.email }, process.env.JWT_SECRET, { expiresIn: '1h' });
-            res.json({"message": "success", "token": token});
+            res.cookie('auth_token', token, {
+                httpOnly: true,
+                secure: process.env.NODE_ENV === 'production', // Use secure cookies in production
+                sameSite: 'strict',
+                maxAge: 3600000 // 1 hour
+            });
+            res.json({"message": "success"});
         });
     });
 });
@@ -245,30 +263,58 @@ app.post('/login', (req, res) => {
         const match = await bcrypt.compare(password, row.password);
         if (match) {
             const token = jwt.sign({ id: row.id, email: row.email }, process.env.JWT_SECRET, { expiresIn: '1h' });
-            res.json({"message": "success", "token": token});
+            res.cookie('auth_token', token, {
+                httpOnly: true,
+                secure: process.env.NODE_ENV === 'production',
+                sameSite: 'strict',
+                maxAge: 3600000 // 1 hour
+            });
+            res.json({"message": "success"});
         } else {
             res.status(400).json({"error": "Invalid email or password"});
         }
     });
 });
 
+// Handle logout
+app.post('/logout', (req, res) => {
+    res.clearCookie('auth_token');
+    res.json({ message: 'Logged out successfully' });
+});
+
+
 // Middleware to verify token
 function verifyToken(req, res, next) {
-    const bearerHeader = req.headers['authorization'];
-    if (typeof bearerHeader !== 'undefined') {
-        const bearer = bearerHeader.split(' ');
-        const bearerToken = bearer[1];
-        jwt.verify(bearerToken, process.env.JWT_SECRET, (err, authData) => {
-            if (err) {
-                return res.sendStatus(403);
-            }
-            req.authData = authData;
-            next();
-        });
-    } else {
-        res.sendStatus(401);
+    const token = req.cookies.auth_token;
+    if (!token) {
+        return res.sendStatus(401); // Unauthorized
     }
+
+    jwt.verify(token, process.env.JWT_SECRET, (err, authData) => {
+        if (err) {
+            return res.sendStatus(403); // Forbidden
+        }
+        req.authData = authData;
+        next();
+    });
 }
+
+// Get current user session
+app.get('/api/session', verifyToken, (req, res) => {
+    // The verifyToken middleware has already validated the user.
+    // We can send back some user data if needed.
+    // Avoid sending sensitive data like the password hash.
+    const sql = `SELECT id, firstname, lastname, email FROM users WHERE id = ?`;
+    db.get(sql, [req.authData.id], (err, row) => {
+        if (err || !row) {
+            return res.status(404).json({"error": "User not found"});
+        }
+        res.json({
+            "message": "success",
+            "data": row
+        });
+    });
+});
 
 // Route for the account page
 app.get('/account', (req, res) => {
