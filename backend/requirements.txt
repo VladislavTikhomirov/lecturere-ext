@@ -17,3 +17,6 @@ beautifulsoup4
 tavily-python
 python-dotenv
 python-docx
+jose
+passlib
+pydantic[email]

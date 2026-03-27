@@ -1,0 +1,182 @@
+import os
+import time
+from typing import AsyncGenerator, Dict, List, Optional
+
+import ollama
+
+from core.retrieval import vector_search, graph_traversal
+from core.retrieval.web_fallback import run_fallback_pipeline
+
+
+# ---------------------------------------------------------------------------
+# Query complexity classification
+# ---------------------------------------------------------------------------
+
+class QueryComplexity:
+    SIMPLE = "SIMPLE"           # Direct factual lookup  ->  vector search only
+    MODERATE = "MODERATE"       # Needs context expansion ->  vector + graph
+    COMPLEX = "COMPLEX"         # Multi-hop / analytical  ->  vector + graph + community
+    WEB_REQUIRED = "WEB_REQUIRED"  # No local data         ->  web fallback
+
+
+def classify_query(query: str) -> str:
+    """
+    Classifies a query's complexity to decide the retrieval strategy.
+
+    Heuristics (intentionally lightweight — can be replaced with an LLM
+    classifier later):
+      - Questions with comparison / analytical keywords  ->  COMPLEX
+      - Questions with relational / explanatory keywords ->  MODERATE
+      - Everything else                                  ->  SIMPLE
+    """
+    q = query.lower()
+
+    complex_signals = [
+        "compare", "contrast", "difference between", "relationship between",
+        "how does", "how do", "why does", "why do", "analyze", "evaluate",
+        "implications", "trade-off", "pros and cons", "advantages and disadvantages",
+    ]
+    moderate_signals = [
+        "explain", "describe", "what is the role", "how is", "related to",
+        "in the context of", "overview of", "summarize", "elaborate",
+    ]
+
+    for signal in complex_signals:
+        if signal in q:
+            return QueryComplexity.COMPLEX
+
+    for signal in moderate_signals:
+        if signal in q:
+            return QueryComplexity.MODERATE
+
+    return QueryComplexity.SIMPLE
+
+
+# ---------------------------------------------------------------------------
+# Retrieval strategies
+# ---------------------------------------------------------------------------
+
+def _vector_only(query: str, results: List[Dict], top_k: int = 5) -> List[Dict]:
+    """SIMPLE strategy: return the top-k vector-search hits directly."""
+    return results[:top_k]
+
+
+def _vector_plus_graph(
+    query: str,
+    results: List[Dict],
+    top_k: int = 10,
+) -> List[Dict]:
+    """
+    MODERATE strategy: vector search + graph neighbourhood expansion.
+
+    Takes the top vector hits, extracts their ``graph_entity_ids``, and
+    expands context through the chunk graph.
+    """
+    graph = graph_traversal.construct_igraph_from_chunks(results)
+
+    if graph.ecount() == 0:
+        return results[:top_k]
+
+    # Dual-link bridge: vector hits -> entity IDs -> graph expansion
+    entity_ids = vector_search.extract_entity_ids(results[:5])
+    expanded = graph_traversal.expand_via_graph_entity_ids(
+        graph, entity_ids, results, depth=1
+    )
+
+    # Merge with top vector hits, deduplicate by text
+    seen_texts = set()
+    merged: List[Dict] = []
+    for chunk in results[:5] + expanded:
+        text = chunk.get("text", "")
+        if text not in seen_texts:
+            seen_texts.add(text)
+            merged.append(chunk)
+
+    return merged[:top_k]
+
+
+def _vector_graph_community(
+    query: str,
+    results: List[Dict],
+) -> List[Dict]:
+    """
+    COMPLEX strategy: vector search + full graph community detection
+    (Leiden algorithm) + dual-link expansion.
+    """
+    graph = graph_traversal.construct_igraph_from_chunks(results)
+
+    if graph.ecount() == 0:
+        return results[:5]
+
+    partition = graph_traversal.detect_communities(graph)
+    community_chunks = graph_traversal.select_community_chunks(results, partition)
+
+    # Additionally expand via dual-link entity IDs
+    entity_ids = vector_search.extract_entity_ids(results[:5])
+    expanded = graph_traversal.expand_via_graph_entity_ids(
+        graph, entity_ids, results, depth=1
+    )
+
+    # Merge community chunks with entity-expanded chunks
+    seen_texts = set()
+    merged: List[Dict] = []
+    for chunk in community_chunks + expanded:
+        text = chunk.get("text", "")
+        if text not in seen_texts:
+            seen_texts.add(text)
+            merged.append(chunk)
+
+    return merged
+
+
+# ---------------------------------------------------------------------------
+# Main entry point
+# ---------------------------------------------------------------------------
+
+async def route_query(
+    query: str,
+    subject_id: int,
+) -> AsyncGenerator[str, None]:
+    """
+    End-to-end retrieval router.
+
+    1. Attempt vector search against the local store.
+    2. Classify the query's complexity.
+    3. Dispatch to the appropriate retrieval strategy.
+    4. If no local data exists, fall back to web search.
+    5. Stream the LLM-generated answer.
+    """
+    print(f"[{time.time()}] Router: starting query processing for subject {subject_id}...")
+
+    # --- Vector search ---
+    try:
+        results = vector_search.search(query, subject_id)
+        if not results:
+            raise ValueError("empty results")
+    except (ValueError, FileNotFoundError) as e:
+        if "was not found" in str(e) or isinstance(e, FileNotFoundError) or "empty results" in str(e):
+            print(f"[{time.time()}] Router: no local data, falling back to web.")
+            tavily_api_key = os.environ.get("TAVILY_API_KEY", "YOUR_API_KEY")
+            async for chunk in run_fallback_pipeline(query, tavily_api_key):
+                yield chunk
+            return
+        raise
+
+    # --- Classify & dispatch ---
+    complexity = classify_query(query)
+    print(f"[{time.time()}] Router: query classified as {complexity}")
+
+    if complexity == QueryComplexity.SIMPLE:
+        final_chunks = _vector_only(query, results)
+    elif complexity == QueryComplexity.MODERATE:
+        final_chunks = _vector_plus_graph(query, results)
+    else:  # COMPLEX
+        final_chunks = _vector_graph_community(query, results)
+
+    print(f"[{time.time()}] Router: {len(final_chunks)} chunks selected for context")
+
+    # --- Generate answer ---
+    from core.generation import generate_response
+
+    for chunk in generate_response(query, final_chunks):
+        yield chunk

@@ -24,6 +24,13 @@ class SearchParameters(BaseModel):
     top_k: int = 10
     filters: Optional[Dict[str, Any]] = None
 
+class Subject(BaseModel):
+    name: str
+
+class ChatMessage(BaseModel):
+    sender: str
+    message: str
+
 # Response Models
 class UnifiedResponse(BaseModel):
     data: Any

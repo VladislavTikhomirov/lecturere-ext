@@ -1,0 +1,127 @@
+# core/generation.py
+#
+# Synthesises raw text chunks and graph relationships into a final prompt
+# for the LLM, then streams the response.
+
+import time
+from typing import Dict, Generator, List, Optional
+
+import ollama
+
+DEFAULT_MODEL = "gemma3:4b"
+
+
+def _format_chunk_context(search_results: List[Dict]) -> str:
+    """
+    Formats retrieved text chunks into a numbered context block.
+    """
+    parts = []
+    for i, result in enumerate(search_results, 1):
+        title = result.get("title", "Untitled")
+        text = result.get("text", "")
+        parts.append(f"[{i}] Source Title: {title}\nContent: {text}")
+    return "\n\n---\n\n".join(parts)
+
+
+def _format_relationship_context(search_results: List[Dict]) -> str:
+    """
+    Extracts graph-relationship metadata carried on the chunks (if present)
+    and formats it as supplementary structured context for the LLM.
+
+    Relationships are attached per-chunk during the extraction pipeline (Phase
+    2) as a ``relationships`` list of dicts with ``source``, ``target``,
+    ``relationship_type``, and ``confidence_score``.
+    """
+    lines: List[str] = []
+    seen = set()
+
+    for result in search_results:
+        for rel in result.get("relationships", []):
+            src = rel.get("source", "?")
+            tgt = rel.get("target", "?")
+            rtype = rel.get("relationship_type", "related_to")
+            conf = rel.get("confidence_score", "?")
+            key = (src, tgt, rtype)
+            if key not in seen:
+                seen.add(key)
+                lines.append(f"- {src}  --[{rtype}]-->  {tgt}  (confidence: {conf})")
+
+    return "\n".join(lines) if lines else ""
+
+
+def generate_response(
+    query: str,
+    search_results: List[Dict],
+    model: str = DEFAULT_MODEL,
+    community_summaries: Optional[List[str]] = None,
+) -> Generator[str, None, None]:
+    """
+    Builds a context-rich prompt from text chunks, graph relationships, and
+    optional community summaries, then streams the LLM answer.
+
+    Args:
+        query: The user's question.
+        search_results: Retrieved chunks (may include ``relationships``
+            metadata from the extraction pipeline).
+        model: The Ollama model to use for generation.
+        community_summaries: Optional high-level summaries produced by
+            ``infrastructure.graph_maintenance`` for broad-level context.
+
+    Yields:
+        Streamed response tokens.
+    """
+    chunk_ctx = _format_chunk_context(search_results)
+    rel_ctx = _format_relationship_context(search_results)
+
+    # Build the optional sections
+    relationship_section = ""
+    if rel_ctx:
+        relationship_section = f"""
+Known Entity Relationships (extracted from the knowledge graph):
+{rel_ctx}
+"""
+
+    community_section = ""
+    if community_summaries:
+        joined = "\n\n".join(
+            f"Community {i+1}: {s}" for i, s in enumerate(community_summaries)
+        )
+        community_section = f"""
+High-Level Topic Summaries (broad context from the knowledge graph):
+{joined}
+"""
+
+    prompt = f"""You are an academic assistant AI. Your task is to answer the user's question based *exclusively* on the provided context below. Do not use any external knowledge or prior training.
+
+Follow these rules strictly:
+1.  Base your entire answer on the provided context.
+2.  If the context does not contain the information needed to answer the question, you MUST state: "Based on the provided documents, I cannot answer this question." Do not try to infer or guess.
+3.  When possible, directly quote key phrases, definitions, or formulas from the context.
+4.  Use the entity relationships and topic summaries (if provided) to give a more connected, structured answer.
+
+Provided Context:
+---
+{chunk_ctx}
+---
+{relationship_section}{community_section}
+Question: {query}
+
+Answer:"""
+
+    print(f"[{time.time()}] Generating response from Ollama ({model})...")
+    response = ollama.generate(model=model, prompt=prompt, stream=True)
+
+    for chunk in response:
+        yield chunk["response"]
+
+
+# ---------------------------------------------------------------------------
+# Backward-compatible alias used by graphrag.py / router
+# ---------------------------------------------------------------------------
+
+def get_llm_response(
+    query: str,
+    search_results: List[Dict],
+) -> Generator[str, None, None]:
+    """Drop-in replacement for the old graphrag.get_llm_response."""
+    return generate_response(query, search_results)
