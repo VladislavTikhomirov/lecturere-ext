@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Admin - Lecturer</title>
+    <link rel="stylesheet" href="modern.css">
+    <link rel="stylesheet" href="subjects_modern.css">
+    <style>
+        .admin-container { max-width: 900px; margin: 2rem auto; padding: 0 1rem; }
+        .admin-section { margin-bottom: 2rem; padding: 1.5rem; border: 1px solid var(--border-color); border-radius: 12px; background: var(--card-bg, #1a1a2e); }
+        .admin-section h2 { margin-top: 0; }
+        .admin-row { display: flex; gap: 1rem; align-items: center; margin-bottom: 1rem; }
+        .admin-row select, .admin-row button { padding: 0.5rem 1rem; border-radius: 8px; border: 1px solid var(--border-color); background: var(--primary-bg); color: var(--primary-text); cursor: pointer; }
+        .admin-row button:hover { opacity: 0.8; }
+        #result-area { white-space: pre-wrap; font-size: 0.85rem; max-height: 400px; overflow-y: auto; padding: 1rem; border-radius: 8px; background: var(--primary-bg); }
+    </style>
+</head>
+<body>
+    <nav class="nav">
+        <a href="/">Lecturer.AI</a>
+        <div>
+            <a href="/subjects">Subjects</a>
+            <a href="/account">Account</a>
+            <a href="#" id="logout-button">Logout</a>
+        </div>
+    </nav>
+
+    <div class="admin-container">
+        <h1>Admin Panel</h1>
+
+        <div class="admin-section">
+            <h2>Select Subject</h2>
+            <div class="admin-row">
+                <select id="subject-select"><option value="">Loading...</option></select>
+            </div>
+        </div>
+
+        <div class="admin-section">
+            <h2>Graph Maintenance</h2>
+            <p>Rebuild community detection and summaries for the selected subject.</p>
+            <div class="admin-row">
+                <button id="btn-maintenance">Run Maintenance</button>
+            </div>
+        </div>
+
+        <div class="admin-section">
+            <h2>Cache Management</h2>
+            <div class="admin-row">
+                <button id="btn-evict">Evict Expired</button>
+                <button id="btn-invalidate">Invalidate All</button>
+            </div>
+        </div>
+
+        <div class="admin-section">
+            <h2>Feedback Summary</h2>
+            <div class="admin-row">
+                <button id="btn-feedback">Load Feedback</button>
+            </div>
+        </div>
+
+        <div class="admin-section">
+            <h2>Result</h2>
+            <div id="result-area">Select a subject and run an action.</div>
+        </div>
+    </div>
+
+    <script src="admin.js"></script>
+    <script src="script.js"></script>
+</body>
+</html>

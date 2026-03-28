@@ -1,78 +1,131 @@
-# RAG Query Pipelines
+# 02 — RAG Pipeline
 
-## 1. Overview
+## Overview
 
-The Retrieval-Augmented Generation (RAG) pipelines are the core of the query-answering system. When a user submits a query, these pipelines are responsible for searching the knowledge base (LanceDB), retrieving relevant information, structuring it intelligently, and using it to generate a high-quality answer with a Large Language Model (LLM).
+The retrieval-augmented generation pipeline is implemented in `backend/core/retrieval/router.py`. It classifies incoming queries by complexity and dispatches to the appropriate retrieval strategy before streaming an LLM-generated answer. The pipeline includes prompt injection detection, semantic caching, per-chunk toxicity filtering, and post-generation validation.
 
-This project contains two distinct RAG implementations, providing a classic trade-off between a self-contained, complex algorithm and a high-performance, library-driven approach.
+## Architecture
 
-1.  **Original Implementation**: `backend/rag.py`
-2.  **Optimized Implementation**: `backend/graphrag.py`
+```
+Query ──► Prompt Injection Check ──► Cache Lookup ──► Vector Search ──► Classify ──► Retrieve ──► Generate (stream) ──► Validate
+              │ (reject)                │ (hit)          │ (empty)
+              ▼                         ▼                ▼
+           Reject                  Return cached     Web Fallback
+```
 
-Both pipelines implement a **Graph RAG** methodology, which goes beyond simple vector search to produce more contextually complete answers.
+## Pipeline Stages
 
-## 2. The Graph RAG Methodology
+### 1. Prompt Injection Detection
 
-A standard RAG system performs a vector search for chunks similar to the user's query and uses those chunks as context. A Graph RAG adds a powerful second layer of analysis:
+`detect_prompt_injection()` from `infrastructure/validation.py` checks the query against known injection patterns (e.g. "ignore previous instructions", "you are now", "jailbreak"). If detected, the pipeline yields a rejection message and stops.
 
-1.  **Initial Retrieval**: Fetch a large set of candidate chunks using vector similarity.
-2.  **Dynamic Graph Construction**: Build a graph where the chunks are nodes and edges represent shared themes or concepts.
-3.  **Community Detection**: Analyze the graph's structure to find "communities"—dense clusters of nodes that are highly related to each other.
-4.  **Context Expansion**: Use the top search results as "seeds" to identify relevant communities. The final context is expanded to include **all** chunks from these communities, not just the initial search results.
-5.  **Augmented Generation**: The LLM uses this richer, more comprehensive context to formulate its answer.
+### 2. Semantic Cache Lookup
 
-This approach uncovers relevant information that might have been ranked lower in the initial vector search but is thematically crucial to the topic, resulting in more thorough and accurate answers.
+When `enable_semantic_cache` is on, a `CacheManager` is instantiated for the subject. It searches LanceDB for a cached response to a semantically similar query (cosine similarity >= 0.92, within TTL). On a hit, the cached response is returned immediately.
 
-## 3. Original Implementation (`rag.py`)
+### 3. Vector Search
 
-This file contains a complete, from-scratch implementation of the Graph RAG pipeline.
+`vector_search.search(query, subject_id)` queries the per-subject LanceDB table for relevant chunks. If no local data exists, the pipeline falls back to web search.
 
-### Architecture
+### 4. Query Classification
 
--   **Graph Library**: `networkx`, a pure-Python graph library.
--   **Community Detection**: A custom, simplified implementation of the **Leiden algorithm**, written manually in Python. This includes helper functions for modularity calculation, node moving, and graph aggregation.
--   **LLM Model**: `gemma3:4b` via Ollama.
+`classify_query()` categorizes the query using keyword heuristics:
 
-### Workflow
+| Complexity | Signals | Strategy |
+|---|---|---|
+| **SIMPLE** | Default / factual questions | Vector-only (top-k) |
+| **MODERATE** | "explain", "describe", "summarize", etc. | Vector + graph neighbourhood expansion |
+| **COMPLEX** | "compare", "analyze", "trade-off", etc. | Vector + graph + Leiden community detection |
+| **WEB_REQUIRED** | No local data available | Tavily web search fallback |
 
-1.  **Search**: Fetches the top 50 candidate chunks from LanceDB via vector search.
-2.  **Construct Graph**: Builds a `networkx` graph where edge weights are determined by the number of shared concepts between chunks.
-3.  **Run Leiden**: Executes the manual Leiden algorithm on the graph to partition it into communities.
-4.  **Expand Context**: Identifies the communities of the top 5 "seed" chunks and gathers all chunks from those communities.
-5.  **Generate Response**: Sends the expanded context to the Ollama LLM for the final answer.
+When `enable_multi_hop` is on, SIMPLE queries are upgraded to COMPLEX.
 
-### Analysis
+### 5. Retrieval Strategies
 
--   **Pros**: Fully self-contained, with no dependencies on specialized graph algorithm libraries. It serves as an excellent, clear demonstration of the Graph RAG logic.
--   **Cons**: The manual Python implementation of the Leiden algorithm is computationally intensive and significantly slower than optimized alternatives. The `networkx` library is also less performant for heavy numerical computation compared to `igraph`.
+#### SIMPLE — `_vector_only()`
+Returns the top-k vector search results directly.
 
-## 4. Optimized Implementation (`graphrag.py`)
+#### MODERATE — `_vector_plus_graph()`
+1. Constructs an igraph from the vector search results
+2. Extracts `graph_entity_ids` from the top 5 hits (dual-link bridge)
+3. Expands context through the knowledge graph (depth=1)
+4. Merges and deduplicates with the original vector hits
 
-This file provides a high-performance, production-ready version of the Graph RAG pipeline.
+#### COMPLEX — `_vector_graph_community()`
+1. Constructs an igraph from the vector search results
+2. Runs Leiden community detection to identify topic clusters
+3. Selects chunks from relevant communities
+4. Additionally expands via dual-link entity IDs
+5. Merges community chunks with entity-expanded chunks
 
-### Architecture
+### 6. LLM Generation (Streaming)
 
--   **Graph Library**: `python-igraph`, a Python wrapper for the highly-performant C/C++ `igraph` library, designed for speed.
--   **Community Detection**: `leidenalg`, a wrapper for the reference C++ implementation of the Leiden algorithm. This is the standard for fast and accurate community detection.
--   **LLM Model**: `gemma3:4b` via Ollama.
+`generate_response()` from `backend/core/generation.py` streams the answer via Ollama. Each chunk passes through `filter_toxicity()` which replaces toxic words with `[redacted]` before being yielded.
 
-### Key Optimizations & Features
+### 7. Post-Generation Validation
 
-1.  **Efficient Graph Construction**: The nested-loop graph creation is replaced with a much faster **inverted index** approach. It first maps each concept to the chunks containing it and then uses this index to create the graph edges, reducing the complexity from O(n²) to being proportional to the number of concepts.
-2.  **High-Speed Community Detection**: The entire manual Leiden implementation is replaced with a single call to `leidenalg.find_partition()`. This offloads the heavy computation to a battle-tested, optimized C++ library, resulting in a dramatic speedup.
-3.  **Web Fallback Mechanism**: If a search of the local LanceDB yields no results, or if the database doesn't exist, the pipeline automatically triggers a fallback (`web_fallback.py`). This fallback uses the **Tavily Search API** to perform a web search, retrieves the most relevant online sources, and uses that content to answer the user's query. This ensures the system can still provide helpful answers even when no local documents are relevant. This requires a `TAVILY_API_KEY` to be set in the environment.
+After the full response is assembled, `validate_response()` runs:
 
-### Workflow
+- **Hallucination detection** — sentence-level semantic similarity against source chunks
+- **Logical consistency** — contradictory statement detection
+- **Source grounding** — verifies sentences are grounded in sources
+- **Math/code validation** — balanced brackets, LaTeX syntax
+- **Content safety** — harmful content pattern matching
+- **Bias detection** — stereotyping pattern matching
+- **PII detection** — emails, phone numbers, SSNs, credit cards, IP addresses
+- **Relevance scoring** — semantic similarity between query and response
+- **Prompt injection** — re-checks the response itself
 
-The workflow is conceptually the same as the original, but the underlying execution is far more efficient and resilient:
-1.  **Search**: Fetches the top 50 candidates from LanceDB.
-2.  **Web Fallback**: If no candidates are found, it triggers the web search pipeline and returns the result.
-3.  **Construct Graph**: Builds an `igraph.Graph` using the fast inverted index method.
-4.  **Run Leiden**: Executes `leidenalg.find_partition()` on the graph.
-5.  **Expand Context**: Gathers chunks from seed communities.
-6.  **Generate Response**: Sends context to the LLM.
+Only responses that pass all checks are stored in the semantic cache.
 
-### Analysis
+### 8. Web Fallback
 
--   **Pros**: Significantly faster and more scalable. Includes a resilient web fallback for more comprehensive answers. Code is simpler and more maintainable by abstracting away the complex algorithm into a dedicated library. This is the recommended implementation for any practical use.
--   **Cons**: Adds `leidenalg`, `python-igraph`, and `tavily-python` as project dependencies.
+When no local data exists, `run_fallback_pipeline()` from `backend/core/retrieval/web_fallback.py` uses the Tavily API to search the web and streams an LLM answer from those results. Requires `TAVILY_API_KEY`.
+
+## Feature Flags
+
+Passed per-query via the `features` field in the request body:
+
+```json
+{
+  "text": "What is machine learning?",
+  "features": {
+    "enable_semantic_cache": true,
+    "enable_multi_hop": false
+  }
+}
+```
+
+| Flag | Default | Effect |
+|---|---|---|
+| `enable_semantic_cache` | `false` | Enables cache lookup/storage for the query |
+| `enable_multi_hop` | `false` | Upgrades SIMPLE queries to COMPLEX |
+
+## Semantic Cache (`backend/infrastructure/cache_manager.py`)
+
+Per-subject semantic cache backed by LanceDB:
+
+- **Lookup**: Encodes query, searches for nearest cached entry (L2 → cosine, threshold 0.92), checks TTL (default 3600s)
+- **Store**: Encodes and stores query-response pair, deduplicates by query hash
+- **Invalidate**: Drops entire cache table for a subject
+- **Evict expired**: Removes entries older than TTL
+
+## Graph Maintenance (`backend/infrastructure/graph_maintenance.py`)
+
+`run_maintenance()` rebuilds community summaries for a subject:
+
+1. Loads all chunks from LanceDB
+2. Builds a concept co-occurrence graph (concepts as nodes, shared chunks as weighted edges)
+3. Runs Leiden community detection
+4. For each non-singleton community, generates an LLM summary (Ollama, `gemma:2b`)
+5. Embeds and stores summaries as `__community_summary__` documents
+
+Runs automatically after each document upload and can be triggered manually via the admin panel.
+
+## Key Dependencies
+
+- `igraph` + `leidenalg` — graph construction and community detection
+- `sentence-transformers` (`all-MiniLM-L6-v2`) — embeddings and similarity
+- `lancedb` — vector storage and search
+- `ollama` — LLM generation
+- `tavily-python` — web search fallback

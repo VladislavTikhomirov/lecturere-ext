@@ -14,6 +14,7 @@ require('dotenv').config();
 
 const app = express();
 const port = 3000;
+const BACKEND_URL = process.env.BACKEND_URL || '${BACKEND_URL}';
 
 // Create uploads directory if it doesn't exist
 const uploadDir = 'uploads';
@@ -489,7 +490,7 @@ app.post('/api/subjects/:id/documents', verifyToken, upload.single('document'), 
             const form = new FormData();
             form.append('file', fs.createReadStream(file.path), file.originalname);
 
-            const pythonResponse = await fetch(`http://127.0.0.1:8000/subjects/${req.params.id}/uploadfile/`, {
+            const pythonResponse = await fetch(`${BACKEND_URL}/api/subjects/${req.params.id}/documents`, {
                 method: 'POST',
                 body: form,
                 headers: form.getHeaders(),
@@ -550,15 +551,21 @@ app.post('/api/subjects/:id/chathistory', verifyToken, (req, res) => {
 // Proxy for optimized query
 app.post('/api/subjects/:id/query/optimized', verifyToken, async (req, res) => {
     const { id } = req.params;
-    const { query } = req.body;
+    const { query, enable_semantic_cache, enable_multi_hop } = req.body;
 
     try {
-        const pythonResponse = await fetch(`http://127.0.0.1:8000/subjects/${id}/query/optimized`, {
+        const pythonResponse = await fetch(`${BACKEND_URL}/api/subjects/${id}/query`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
             },
-            body: JSON.stringify({ query }),
+            body: JSON.stringify({
+                text: query,
+                features: {
+                    enable_semantic_cache: !!enable_semantic_cache,
+                    enable_multi_hop: !!enable_multi_hop,
+                },
+            }),
         });
 
         if (!pythonResponse.ok) {
@@ -572,6 +579,72 @@ app.post('/api/subjects/:id/query/optimized', verifyToken, async (req, res) => {
         console.error('Error proxying to python backend:', error);
         res.status(500).json({ "error": "Failed to query the backend." });
     }
+});
+
+// Proxy for feedback submission
+app.post('/api/subjects/:id/feedback', verifyToken, async (req, res) => {
+    const { id } = req.params;
+    try {
+        const pythonResponse = await fetch(`${BACKEND_URL}/api/subjects/${id}/feedback`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(req.body),
+        });
+        if (!pythonResponse.ok) {
+            throw new Error(`HTTP error! status: ${pythonResponse.status}`);
+        }
+        const data = await pythonResponse.json();
+        res.json(data);
+    } catch (error) {
+        console.error('Error proxying feedback:', error);
+        res.status(500).json({ "error": "Failed to submit feedback." });
+    }
+});
+
+// Admin proxy routes
+app.get('/api/subjects/:id/feedback', verifyToken, async (req, res) => {
+    try {
+        const pythonResponse = await fetch(`${BACKEND_URL}/api/subjects/${req.params.id}/feedback`);
+        if (!pythonResponse.ok) throw new Error(`HTTP error! status: ${pythonResponse.status}`);
+        res.json(await pythonResponse.json());
+    } catch (error) {
+        res.status(500).json({ "error": "Failed to get feedback summary." });
+    }
+});
+
+app.post('/api/subjects/:id/maintenance', verifyToken, async (req, res) => {
+    try {
+        const pythonResponse = await fetch(`${BACKEND_URL}/api/subjects/${req.params.id}/maintenance`, { method: 'POST' });
+        if (!pythonResponse.ok) throw new Error(`HTTP error! status: ${pythonResponse.status}`);
+        res.json(await pythonResponse.json());
+    } catch (error) {
+        res.status(500).json({ "error": "Failed to run maintenance." });
+    }
+});
+
+app.delete('/api/subjects/:id/cache', verifyToken, async (req, res) => {
+    try {
+        const pythonResponse = await fetch(`${BACKEND_URL}/api/subjects/${req.params.id}/cache`, { method: 'DELETE' });
+        if (!pythonResponse.ok) throw new Error(`HTTP error! status: ${pythonResponse.status}`);
+        res.json(await pythonResponse.json());
+    } catch (error) {
+        res.status(500).json({ "error": "Failed to invalidate cache." });
+    }
+});
+
+app.post('/api/subjects/:id/cache/evict', verifyToken, async (req, res) => {
+    try {
+        const pythonResponse = await fetch(`${BACKEND_URL}/api/subjects/${req.params.id}/cache/evict`, { method: 'POST' });
+        if (!pythonResponse.ok) throw new Error(`HTTP error! status: ${pythonResponse.status}`);
+        res.json(await pythonResponse.json());
+    } catch (error) {
+        res.status(500).json({ "error": "Failed to evict cache." });
+    }
+});
+
+// Serve admin page
+app.get('/admin', verifyToken, (req, res) => {
+    res.sendFile(path.join(__dirname, 'public', 'admin.html'));
 });
 
 // Debug route to get all users

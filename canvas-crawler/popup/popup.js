@@ -328,7 +328,9 @@ queryBtn.addEventListener("click", async () => {
                 },
                 credentials: 'include', // Send auth cookie
                 body: JSON.stringify({
-                    query: query
+                    query: query,
+                    enable_semantic_cache: document.getElementById('toggle-cache-ext').checked,
+                    enable_multi_hop: document.getElementById('toggle-multi-hop-ext').checked,
                 }),
             });
 
@@ -346,15 +348,17 @@ queryBtn.addEventListener("click", async () => {
             const decoder = new TextDecoder();
 
             while (true) {
-                const {
-                    done,
-                    value
-                } = await reader.read();
+                const { done, value } = await reader.read();
                 if (done) break;
-                const chunk = decoder.decode(value, {
-                    stream: true
-                });
-                answerDiv.innerText += chunk;
+                const raw = decoder.decode(value, { stream: true });
+                const lines = raw.split('\n');
+                for (const line of lines) {
+                    if (line.startsWith('data: ')) {
+                        const data = line.slice(6);
+                        if (data === '[DONE]') break;
+                        answerDiv.innerText += data;
+                    }
+                }
             }
 
         } catch (error) {

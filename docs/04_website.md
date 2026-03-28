@@ -1,89 +1,109 @@
-# Website (`website/`)
+# 04 — Website
 
-## 1. Overview
+## Overview
 
-The `website` directory contains the companion web application for the Lecturer extension. It serves two primary purposes:
-1.  **User Onboarding**: Provides a landing page, registration, and password management for users.
-2.  **Authentication API**: Acts as the central authentication authority for the entire system.
+The website is an Express.js application (`website/server.js`) that serves as the user-facing frontend and authentication gateway. It manages users, sessions, and proxies all backend API calls.
 
-## 2. Technology Stack
+## Stack
 
--   **Backend**: Node.js with the Express.js framework.
--   **Database**: SQLite for simple, file-based user storage.
--   **Frontend**: Plain HTML, CSS, and JavaScript.
--   **Password Hashing**: `bcrypt` for securely hashing user passwords.
--   **Email**: `nodemailer` for sending verification and password reset emails.
--   **Animations**: GSAP (GreenSock Animation Platform) for scroll-triggered animations on the landing page.
+- **Runtime**: Node.js + Express
+- **Database**: SQLite (`website/database.js`)
+- **Auth**: JWT stored in httpOnly cookies (`jsonwebtoken` + `cookie-parser`)
+- **Passwords**: bcrypt hashing
+- **Email**: Nodemailer (verification codes, password resets)
+- **File uploads**: Multer
+- **Backend proxy**: `node-fetch` + `form-data`
 
-## 3. Project Structure
+## Pages
 
--   `server.js`: The main Express.js application file containing all API routes and server logic.
--   `database.js`: Initializes the SQLite database and creates the `users` table.
--   `db.sqlite`: The actual SQLite database file.
--   `package.json`: Defines project dependencies and scripts.
--   `.env`: Configuration file for environment variables (e.g., email credentials).
--   `public/`: Directory containing all static frontend assets.
-    -   `index.html`: The main landing page.
-    -   `register.html`: The user registration page.
-    -   `forgot-password.html`: The page for initiating a password reset.
-    -   `style.css`: The global stylesheet.
-    -   `script.js`: Frontend JavaScript for handling form submissions and animations.
+| Route | File | Description |
+|---|---|---|
+| `/` | `public/index.html` | Landing page |
+| `/login` | `public/login.html` | Login form |
+| `/register` | `public/register.html` | Registration form |
+| `/forgot-password` | `public/forgot-password.html` | Password reset flow |
+| `/explore-features` | `public/explore-features.html` | Features overview |
+| `/subjects` | `public/subjects.html` | Subject management + chat interface |
+| `/account` | `public/account.html` | Account settings |
+| `/admin` | `public/admin.html` | Admin panel (requires auth) |
 
-## 4. API Endpoints (`server.js`)
+## Subjects & Chat Interface (`subjects.html` / `subjects.js`)
 
-All API endpoints are defined in `server.js`.
+The main application page where users:
 
-### `POST /register`
+1. **Create and manage subjects** — each subject is an isolated knowledge base
+2. **Upload documents** — files are stored locally and proxied to the backend for ingestion
+3. **Chat with the AI** — queries stream back as SSE
+4. **Provide feedback** — thumbs up/down buttons on bot messages
 
--   **Purpose**: Registers a new user.
--   **Request Body**: `{ "firstname": "...", "lastname": "...", "email": "...", "password": "...", "marketing": (true|false) }`
--   **Workflow**:
-    1.  Hashes the provided password using `bcrypt`.
-    2.  Generates a random verification code.
-    3.  Inserts the new user record into the `users` table with `is_verified` set to `0`.
-    4.  Uses `nodemailer` to send the verification code to the user's email.
-    5.  Returns a success message or an error if the email is already in use.
+### Feature Flag Toggles
 
-### `POST /verify`
+The chat form includes two checkboxes:
+- **Cache** (`enable_semantic_cache`) — enables semantic query caching
+- **Multi-hop** (`enable_multi_hop`) — forces complex multi-hop retrieval
 
--   **Purpose**: Verifies a new user's email address.
--   **Request Body**: `{ "email": "...", "otp": "..." }`
--   **Workflow**:
-    1.  Checks if the provided email and OTP match a user record.
-    2.  If they match, sets `is_verified` to `1` and nullifies the `verification_code`.
-    3.  Returns a success or error message.
+### SSE Parsing
 
-### `POST /login`
+The chat interface reads streaming responses by:
+1. Using `response.body.getReader()` with `TextDecoder`
+2. Splitting on newlines, filtering for `data: ` prefixed lines
+3. Stripping the prefix and appending to the chat bubble
+4. Stopping on `[DONE]`
 
--   **Purpose**: Authenticates a user for the extension.
--   **Request Body**: `{ "email": "...", "password": "..." }`
--   **Workflow**:
-    1.  Finds the user by email.
-    2.  Checks that the user's account `is_verified`.
-    3.  Compares the provided password with the stored hash using `bcrypt.compare()`.
-    4.  Returns a success message if authentication passes, otherwise returns an error.
+### Feedback UI
 
-### `POST /forgot-password`
+After each bot message, thumbs-up/down buttons appear. Clicking sends `POST /api/subjects/:id/feedback` with `query_text`, `response_text`, and `rating` (1 or -1).
 
--   **Purpose**: Initiates the password reset process.
--   **Request Body**: `{ "email": "..." }`
--   **Workflow**:
-    1.  Finds the user by email.
-    2.  Generates a new random verification code and updates the user's record.
-    3.  Sends the new code to the user's email.
-    4.  Returns a success message or an error if the email is not found.
+## Admin Panel (`admin.html` / `admin.js`)
 
-### `POST /reset-password`
+A protected page for administrative operations:
 
--   **Purpose**: Completes the password reset process.
--   **Request Body**: `{ "email": "...", "otp": "...", "new-password": "..." }`
--   **Workflow**:
-    1.  Verifies that the email and OTP are correct.
-    2.  Hashes the new password.
-    3.  Updates the user's password in the database and nullifies the verification code.
-    4.  Returns a success or error message.
+1. **Select a subject** from a dropdown
+2. **Run Maintenance** — triggers community detection and LLM summarisation
+3. **Evict Expired Cache** — removes stale cache entries
+4. **Invalidate All Cache** — drops the semantic cache for the subject
+5. **Load Feedback** — displays feedback summary as JSON
 
-### `GET /users` (Debug)
+## Proxy Architecture
 
--   **Purpose**: A simple debug endpoint to view all user records in the database.
--   **Response**: A JSON object containing all rows from the `users` table.
+```
+Browser / Extension ──► Express (port 3000) ──► FastAPI (port 8000)
+                          │ auth check              │ no auth
+                          │ JWT cookie              │ CORS: localhost:3000 only
+```
+
+The backend URL is configurable via `BACKEND_URL` (default: `http://127.0.0.1:8000`).
+
+### Document Upload Proxy
+
+1. Express saves the file to `uploads/` and inserts a record in SQLite
+2. Express re-uploads the file to the backend via `POST /api/subjects/:id/documents`
+3. Backend runs ingestion + graph maintenance
+4. Express returns the result to the client
+
+### Query Proxy
+
+Express receives `POST /api/subjects/:id/query/optimized`, translates the request body (`query` → `text`, feature flags into `features` object), and pipes the SSE stream to the client.
+
+## Database
+
+The website owns the SQLite database (`website/db.sqlite`). Tables:
+
+- `users` — id, firstname, lastname, email, password (bcrypt), is_verified, verification_code, new_email, marketing
+- `subjects` — id, user_id (FK), name
+- `documents` — id, subject_id (FK), file_name, file_path, uploaded_at
+- `chat_history` — id, subject_id (FK), user_id (FK), message, sender, timestamp
+
+The Python backend shares this database via `DATABASE_PATH` env var (default: `../website/db.sqlite`).
+
+## Environment Variables
+
+| Variable | Required | Description |
+|---|---|---|
+| `JWT_SECRET` | Yes | Secret for signing JWT tokens |
+| `EMAIL_HOST` | Yes | SMTP host |
+| `EMAIL_PORT` | Yes | SMTP port |
+| `EMAIL_USER` | Yes | SMTP username |
+| `EMAIL_PASS` | Yes | SMTP password |
+| `BACKEND_URL` | No | Python backend URL (default: `http://127.0.0.1:8000`) |
+| `NODE_ENV` | No | Set to `production` for secure cookies |

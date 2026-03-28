@@ -10,6 +10,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const chatForm = document.getElementById('chat-form');
     const chatInput = document.getElementById('chat-input');
     const uploadDocButton = document.getElementById('upload-doc-button');
+    const toggleCache = document.getElementById('toggle-cache');
+    const toggleMultiHop = document.getElementById('toggle-multi-hop');
 
     let selectedSubjectId = null;
 
@@ -26,10 +28,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Fetch and display subjects
     async function loadSubjects() {
-        const response = await fetch('http://127.0.0.1:8000/api/subjects', {
-            headers: {
-                'Authorization': `Bearer ${localStorage.getItem('token')}`
-            }
+        const response = await fetch('/api/subjects', {
+            credentials: 'include',
         });
 
         if (response.ok) {
@@ -60,10 +60,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Load documents for a subject
     async function loadDocuments(subjectId, subjectName) {
-        const response = await fetch(`http://127.0.0.1:8000/api/subjects/${subjectId}/documents`, {
-            headers: {
-                'Authorization': `Bearer ${localStorage.getItem('token')}`
-            }
+        const response = await fetch(`/api/subjects/${subjectId}/documents`, {
+            credentials: 'include',
         });
 
         if (response.ok) {
@@ -85,10 +83,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Load chat history for a subject
     async function loadChatHistory(subjectId) {
-        const response = await fetch(`http://127.0.0.1:8000/api/subjects/${subjectId}/chathistory`, {
-            headers: {
-                'Authorization': `Bearer ${localStorage.getItem('token')}`
-            }
+        const response = await fetch(`/api/subjects/${subjectId}/chathistory`, {
+            credentials: 'include',
         });
 
         if (response.ok) {
@@ -113,12 +109,10 @@ document.addEventListener('DOMContentLoaded', () => {
         const formData = new FormData(newSubjectForm);
         const data = Object.fromEntries(formData.entries());
 
-        const response = await fetch('http://127.0.0.1:8000/api/subjects', {
+        const response = await fetch('/api/subjects', {
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${localStorage.getItem('token')}`
-            },
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(data)
         });
 
@@ -149,11 +143,9 @@ document.addEventListener('DOMContentLoaded', () => {
         const fileField = document.querySelector('input[type="file"]');
         formData.append('file', fileField.files[0]);
 
-        const response = await fetch(`http://127.0.0.1:8000/api/subjects/${selectedSubjectId}/documents`, {
+        const response = await fetch(`/api/subjects/${selectedSubjectId}/documents`, {
             method: 'POST',
-            headers: {
-                'Authorization': `Bearer ${localStorage.getItem('token')}`
-            },
+            credentials: 'include',
             body: formData
         });
 
@@ -169,17 +161,39 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Save chat message
     async function saveChatMessage(subjectId, message, sender) {
-        await fetch(`http://127.0.0.1:8000/api/subjects/${subjectId}/chathistory`, {
+        await fetch(`/api/subjects/${subjectId}/chathistory`, {
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${localStorage.getItem('token')}`
-            },
-            body: JSON.stringify({
-                message,
-                sender
-            })
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ message, sender })
         });
+    }
+
+    // Submit feedback for a bot response
+    function addFeedbackButtons(botMessageEl, subjectId, queryText, responseText) {
+        const feedbackRow = document.createElement('div');
+        feedbackRow.classList.add('feedback-row');
+        feedbackRow.innerHTML = `
+            <button class="feedback-btn" data-rating="1" title="Thumbs up">&#128077;</button>
+            <button class="feedback-btn" data-rating="0" title="Thumbs down">&#128078;</button>
+        `;
+        feedbackRow.querySelectorAll('.feedback-btn').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                const rating = parseInt(btn.dataset.rating);
+                await fetch(`/api/subjects/${subjectId}/feedback`, {
+                    method: 'POST',
+                    credentials: 'include',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        query_text: queryText,
+                        response_text: responseText,
+                        rating: rating,
+                    })
+                });
+                feedbackRow.innerHTML = '<span class="feedback-thanks">Thanks for your feedback!</span>';
+            });
+        });
+        botMessageEl.appendChild(feedbackRow);
     }
 
     // Handle chat form submission
@@ -200,14 +214,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
         saveChatMessage(selectedSubjectId, message, 'user');
 
-        const response = await fetch(`http://127.0.0.1:8000/subjects/${selectedSubjectId}/query/optimized`, {
+        const response = await fetch(`/api/subjects/${selectedSubjectId}/query/optimized`, {
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${localStorage.getItem('token')}`
-            },
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-                query: message
+                query: message,
+                enable_semantic_cache: toggleCache.checked,
+                enable_multi_hop: toggleMultiHop.checked,
             })
         });
 
@@ -219,19 +233,23 @@ document.addEventListener('DOMContentLoaded', () => {
             chatWindow.appendChild(botMessage);
             let botResponse = '';
 
-            reader.read().then(function processText({
-                done,
-                value
-            }) {
-                if (done) {
-                    saveChatMessage(selectedSubjectId, botResponse, 'bot');
-                    return;
+            function finishBotMessage() {
+                saveChatMessage(selectedSubjectId, botResponse, 'bot');
+                addFeedbackButtons(botMessage, selectedSubjectId, message, botResponse);
+            }
+
+            reader.read().then(function processText({ done, value }) {
+                if (done) { finishBotMessage(); return; }
+                const raw = decoder.decode(value, { stream: true });
+                const lines = raw.split('\n');
+                for (const line of lines) {
+                    if (line.startsWith('data: ')) {
+                        const data = line.slice(6);
+                        if (data === '[DONE]') { finishBotMessage(); return; }
+                        botResponse += data;
+                        botMessage.textContent += data;
+                    }
                 }
-                const chunk = decoder.decode(value, {
-                    stream: true
-                });
-                botResponse += chunk;
-                botMessage.textContent += chunk;
                 return reader.read().then(processText);
             });
         } else {

@@ -2,7 +2,6 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 from fastapi.responses import StreamingResponse, JSONResponse
 from database import get_db_connection, close_db_connection
 from .schemas import QueryRequest, Subject, ChatMessage, FeedbackRequest
-from .security import get_current_active_user, has_role, Role, user_rate_limit, ip_rate_limit
 from core.retrieval.router import route_query
 from ingestion import process_file_async
 from infrastructure.feedback_loop import record_feedback, get_feedback_summary
@@ -22,13 +21,13 @@ async def _sse_wrap(generator):
         yield f"data: {chunk}\n\n"
     yield "data: [DONE]\n\n"
 
-@router.post("/subjects/{subject_id}/query", tags=["Query"], dependencies=[Depends(user_rate_limit(limit=10, window=60))])
-async def run_query(subject_id: int, query: QueryRequest, user: dict = Depends(get_current_active_user)):
+@router.post("/subjects/{subject_id}/query", tags=["Query"])
+async def run_query(subject_id: int, query: QueryRequest):
     stream = route_query(query.text, subject_id, enable_cache=query.features.enable_semantic_cache, enable_multi_hop=query.features.enable_multi_hop)
     return StreamingResponse(_sse_wrap(stream), media_type='text/event-stream')
 
 @router.post("/subjects/{subject_id}/feedback", tags=["Feedback"])
-async def submit_feedback(subject_id: int, feedback: FeedbackRequest, user: dict = Depends(get_current_active_user)):
+async def submit_feedback(subject_id: int, feedback: FeedbackRequest):
     feedback_id = await record_feedback(
         subject_id=subject_id,
         query_text=feedback.query_text,
@@ -39,7 +38,7 @@ async def submit_feedback(subject_id: int, feedback: FeedbackRequest, user: dict
     )
     return JSONResponse(content={"feedback_id": feedback_id}, status_code=201)
 
-@router.get("/subjects/{subject_id}/feedback", tags=["Feedback"], dependencies=[Depends(has_role(Role.ADMIN))])
+@router.get("/subjects/{subject_id}/feedback", tags=["Feedback"])
 async def get_subject_feedback(subject_id: int):
     summary = await get_feedback_summary(subject_id)
     return JSONResponse(content=summary)
@@ -58,7 +57,7 @@ async def get_subjects(db = Depends(get_db_connection)):
             await close_db_connection(db)
 
 
-@router.post("/subjects", tags=["Subjects"], dependencies=[Depends(has_role(Role.ADMIN))])
+@router.post("/subjects", tags=["Subjects"])
 async def create_subject(subject: Subject, db = Depends(get_db_connection)):
     try:
         cursor = await db.execute("INSERT INTO subjects (name, user_id) VALUES (?, ?)", (subject.name, 1))
@@ -103,18 +102,18 @@ async def create_upload_file(subject_id: int, file: UploadFile = File(...), db=D
         "maintenance": maintenance_result,
     }
 
-@router.post("/subjects/{subject_id}/maintenance", tags=["Maintenance"], dependencies=[Depends(has_role(Role.ADMIN))])
+@router.post("/subjects/{subject_id}/maintenance", tags=["Maintenance"])
 async def trigger_maintenance(subject_id: int):
     result = run_maintenance(subject_id)
     return JSONResponse(content=result)
 
-@router.delete("/subjects/{subject_id}/cache", tags=["Cache"], dependencies=[Depends(has_role(Role.ADMIN))])
+@router.delete("/subjects/{subject_id}/cache", tags=["Cache"])
 async def invalidate_cache(subject_id: int):
     cache = CacheManager(subject_id)
     cache.invalidate()
     return JSONResponse(content={"status": "cache invalidated", "subject_id": subject_id})
 
-@router.post("/subjects/{subject_id}/cache/evict", tags=["Cache"], dependencies=[Depends(has_role(Role.ADMIN))])
+@router.post("/subjects/{subject_id}/cache/evict", tags=["Cache"])
 async def evict_expired_cache(subject_id: int):
     cache = CacheManager(subject_id)
     cache.evict_expired()

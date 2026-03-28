@@ -35,6 +35,21 @@
     margin-bottom: 1rem;
 }
 
+.chat-options {
+    display: flex;
+    gap: 1rem;
+    margin-bottom: 0.5rem;
+}
+
+.toggle-label {
+    font-size: 0.8rem;
+    color: var(--secondary-text, #888);
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
+    cursor: pointer;
+}
+
 #chat-form {
     display: flex;
     gap: 1rem;
@@ -48,4 +63,31 @@
     border-radius: 8px;
     color: var(--primary-text);
     font-size: 1rem;
+}
+
+.feedback-row {
+    margin-top: 0.5rem;
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+}
+
+.feedback-btn {
+    background: none;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    padding: 0.2rem 0.5rem;
+    cursor: pointer;
+    font-size: 0.9rem;
+    opacity: 0.6;
+    transition: opacity 0.2s;
+}
+
+.feedback-btn:hover {
+    opacity: 1;
+}
+
+.feedback-thanks {
+    font-size: 0.8rem;
+    color: var(--secondary-text, #888);
 }

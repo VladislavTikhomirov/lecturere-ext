@@ -19,7 +19,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 });
 
 function collectLectureLinksWithTitles() {
-  const anchors = document.querySelectorAll("<a[href]");
+  const anchors = document.querySelectorAll("a[href]");
   const seen = new Set();
   const links = [];
 
@@ -27,7 +27,7 @@ function collectLectureLinksWithTitles() {
     const href = a.href;
     const title = a.textContent.trim() || a.getAttribute("title") || "Untitled Link";
 
-    if (href.match(/\.(pdf|pptx?|docx?|txt|zip|csv|xlsx?)$/i) && !seen.has(href)) {
+    if (href.match(/\.(pdf|pptx?|docx?|txt)$/i) && !seen.has(href)) {
       links.push({ title, url: href });
       seen.add(href);
     }
