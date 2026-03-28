@@ -35,31 +35,72 @@ class Role(str, Enum):
     ADMIN = "admin"
     USER = "user"
 
+pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+
 class User(BaseModel):
     username: str
-    roles: List[Role]
+    hashed_password: str = ""
+    roles: List[Role] = [Role.USER]
     disabled: Optional[bool] = None
 
-# Mock user database
-fake_users_db = {
-    "johndoe": {
-        "username": "johndoe",
-        "hashed_password": "fakehashedpassword",
-        "roles": [Role.USER],
-        "disabled": False,
-    },
-    "admin": {
-        "username": "admin",
-        "hashed_password": "fakehashedpassword",
-        "roles": [Role.ADMIN],
-        "disabled": False,
-    }
-}
+async def get_user(username: str) -> Optional[User]:
+    """Look up a user from the database by username."""
+    from database import get_db_connection, close_db_connection
+    db = await get_db_connection()
+    try:
+        cursor = await db.execute(
+            "SELECT username, hashed_password, roles, disabled FROM users WHERE username = ?",
+            (username,),
+        )
+        row = await cursor.fetchone()
+        await cursor.close()
+        if row is None:
+            return None
+        return User(
+            username=row["username"],
+            hashed_password=row["hashed_password"],
+            roles=[Role(r.strip()) for r in row["roles"].split(",")],
+            disabled=bool(row["disabled"]),
+        )
+    finally:
+        await close_db_connection(db)
 
-def get_user(db, username: str):
-    if username in db:
-        user_dict = db[username]
-        return User(**user_dict)
+async def register_user(username: str, password: str, roles: List[Role] = None) -> bool:
+    """Create a new user in the database. Returns True if created, False if already exists."""
+    from database import get_db_connection, close_db_connection
+    if roles is None:
+        roles = [Role.USER]
+    hashed = pwd_context.hash(password)
+    roles_str = ",".join(r.value for r in roles)
+    db = await get_db_connection()
+    try:
+        await db.execute(
+            "INSERT OR IGNORE INTO users (username, hashed_password, roles) VALUES (?, ?, ?)",
+            (username, hashed, roles_str),
+        )
+        await db.commit()
+        return True
+    except Exception:
+        return False
+    finally:
+        await close_db_connection(db)
+
+
+async def seed_default_admin():
+    """Create a default admin user if no users exist. Password comes from env or defaults."""
+    from database import get_db_connection, close_db_connection
+    db = await get_db_connection()
+    try:
+        cursor = await db.execute("SELECT COUNT(*) as cnt FROM users")
+        row = await cursor.fetchone()
+        await cursor.close()
+        if row["cnt"] == 0:
+            admin_password = os.environ.get("DEFAULT_ADMIN_PASSWORD", "changeme")
+            await register_user("admin", admin_password, [Role.ADMIN, Role.USER])
+            print("[security] Seeded default admin user (username: admin). Change the password!")
+    finally:
+        await close_db_connection(db)
+
 
 # API Key Authentication
 API_KEY_NAME = "access_token"
@@ -100,7 +141,6 @@ SECRET_KEY = get_secret("SECRET_KEY", "a_secret_key")
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 30
 
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="token")
 
 def verify_password(plain_password, hashed_password):
@@ -133,7 +173,7 @@ async def get_current_user(token: str = Depends(oauth2_scheme)):
     except JWTError:
         log_security_event("JWT Error: Could not validate credentials")
         raise credentials_exception
-    user = get_user(fake_users_db, username)
+    user = await get_user(username)
     if user is None:
         log_security_event(f"User '{username}' not found in database", user=username)
         raise credentials_exception
@@ -150,6 +190,7 @@ def has_role(role: Role):
         if role not in current_user.roles:
             log_security_event(f"User '{current_user.username}' without role '{role.value}' attempted to access a protected route", user=current_user.username)
             raise HTTPException(status_code=403, detail="Operation not permitted")
+        return current_user
     return role_checker
 
 # Rate Limiting

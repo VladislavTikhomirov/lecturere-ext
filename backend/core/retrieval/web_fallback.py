@@ -211,7 +211,7 @@ async def run_fallback_pipeline(initial_query: str, tavily_api_key: str) -> Asyn
     """
     Executes the full web-search fallback pipeline.
     """
-    if not tavily_api_key or tavily_api_key == "API":
+    if not tavily_api_key or tavily_api_key.startswith("YOUR_"):
         yield "Tavily API key is not configured. Please set it to enable the web fallback feature."
         return
 

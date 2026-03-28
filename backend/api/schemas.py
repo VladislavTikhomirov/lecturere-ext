@@ -3,16 +3,23 @@ from typing import List, Dict, Any, Optional
 from enum import Enum
 
 # Request Models
+class FeatureFlags(BaseModel):
+    enable_semantic_cache: bool = False
+    enable_multi_hop: bool = False
+
 class QueryRequest(BaseModel):
     text: str
     parameters: Optional[Dict[str, Any]] = None
     context: Optional[Dict[str, Any]] = None
+    features: FeatureFlags = Field(default_factory=FeatureFlags)
 
 class IngestionRequest(BaseModel):
     documents: List[Dict[str, Any]]
     metadata: Optional[Dict[str, Any]] = None
 
 class FeedbackRequest(BaseModel):
+    query_text: str
+    response_text: str
     rating: int
     comment: Optional[str] = None
     correction: Optional[str] = None
@@ -129,7 +136,3 @@ class CacheConfig(BaseModel):
 class RateLimitConfig(BaseModel):
     user_limit: int = 100
     ip_limit: int = 1000
-
-class FeatureFlags(BaseModel):
-    enable_semantic_cache: bool = False
-    enable_multi_hop: bool = False

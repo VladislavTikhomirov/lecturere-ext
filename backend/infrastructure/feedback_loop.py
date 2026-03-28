@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional
 
 import aiosqlite
 
-DB_PATH = "../website/db.sqlite"
+from database import DB_PATH
 
 
 # ------------------------------------------------------------------

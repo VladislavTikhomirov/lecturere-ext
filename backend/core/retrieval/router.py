@@ -6,6 +6,12 @@ import ollama
 
 from core.retrieval import vector_search, graph_traversal
 from core.retrieval.web_fallback import run_fallback_pipeline
+from infrastructure.cache_manager import CacheManager
+from infrastructure.validation import (
+    detect_prompt_injection,
+    filter_toxicity,
+    validate_response,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -136,6 +142,8 @@ def _vector_graph_community(
 async def route_query(
     query: str,
     subject_id: int,
+    enable_cache: bool = False,
+    enable_multi_hop: bool = False,
 ) -> AsyncGenerator[str, None]:
     """
     End-to-end retrieval router.
@@ -148,6 +156,21 @@ async def route_query(
     """
     print(f"[{time.time()}] Router: starting query processing for subject {subject_id}...")
 
+    # --- Prompt injection check ---
+    if detect_prompt_injection(query):
+        print(f"[{time.time()}] Router: prompt injection detected, rejecting query")
+        yield "I'm sorry, I cannot process this request."
+        return
+
+    # --- Semantic cache lookup ---
+    cache = CacheManager(subject_id) if enable_cache else None
+    if cache is not None:
+        cached = cache.lookup(query)
+        if cached is not None:
+            print(f"[{time.time()}] Router: serving from cache")
+            yield cached
+            return
+
     # --- Vector search ---
     try:
         results = vector_search.search(query, subject_id)
@@ -156,7 +179,7 @@ async def route_query(
     except (ValueError, FileNotFoundError) as e:
         if "was not found" in str(e) or isinstance(e, FileNotFoundError) or "empty results" in str(e):
             print(f"[{time.time()}] Router: no local data, falling back to web.")
-            tavily_api_key = os.environ.get("TAVILY_API_KEY", "YOUR_API_KEY")
+            tavily_api_key = os.environ.get("TAVILY_API_KEY", "")
             async for chunk in run_fallback_pipeline(query, tavily_api_key):
                 yield chunk
             return
@@ -164,7 +187,9 @@ async def route_query(
 
     # --- Classify & dispatch ---
     complexity = classify_query(query)
-    print(f"[{time.time()}] Router: query classified as {complexity}")
+    if enable_multi_hop and complexity == QueryComplexity.SIMPLE:
+        complexity = QueryComplexity.COMPLEX
+    print(f"[{time.time()}] Router: query classified as {complexity} (multi_hop={enable_multi_hop})")
 
     if complexity == QueryComplexity.SIMPLE:
         final_chunks = _vector_only(query, results)
@@ -178,5 +203,19 @@ async def route_query(
     # --- Generate answer ---
     from core.generation import generate_response
 
+    source_texts = [c.get("text", "") for c in final_chunks if c.get("text")]
+
+    response_parts: List[str] = []
     for chunk in generate_response(query, final_chunks):
-        yield chunk
+        clean_chunk = filter_toxicity(chunk)
+        response_parts.append(clean_chunk)
+        yield clean_chunk
+
+    # --- Post-generation validation ---
+    full_response = "".join(response_parts)
+    validation = validate_response(query, full_response, source_texts)
+    print(f"[{time.time()}] Router: validation passed={validation['passed']}, checks={validation['checks']}")
+
+    # Only cache responses that pass validation
+    if cache is not None and validation["passed"]:
+        cache.store(query, full_response)
