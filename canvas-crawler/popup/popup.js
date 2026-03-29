@@ -356,6 +356,8 @@ queryBtn.addEventListener("click", async () => {
                     if (line.startsWith('data: ')) {
                         const data = line.slice(6);
                         if (data === '[DONE]') break;
+                        // Skip STATUS lines in the extension — just show the answer
+                        if (data.startsWith('STATUS: ')) continue;
                         answerDiv.innerText += data;
                     }
                 }

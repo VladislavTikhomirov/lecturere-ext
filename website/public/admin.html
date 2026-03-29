@@ -5,15 +5,71 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Admin - Lecturer</title>
     <link rel="stylesheet" href="modern.css">
-    <link rel="stylesheet" href="subjects_modern.css">
     <style>
-        .admin-container { max-width: 900px; margin: 2rem auto; padding: 0 1rem; }
-        .admin-section { margin-bottom: 2rem; padding: 1.5rem; border: 1px solid var(--border-color); border-radius: 12px; background: var(--card-bg, #1a1a2e); }
-        .admin-section h2 { margin-top: 0; }
-        .admin-row { display: flex; gap: 1rem; align-items: center; margin-bottom: 1rem; }
-        .admin-row select, .admin-row button { padding: 0.5rem 1rem; border-radius: 8px; border: 1px solid var(--border-color); background: var(--primary-bg); color: var(--primary-text); cursor: pointer; }
-        .admin-row button:hover { opacity: 0.8; }
-        #result-area { white-space: pre-wrap; font-size: 0.85rem; max-height: 400px; overflow-y: auto; padding: 1rem; border-radius: 8px; background: var(--primary-bg); }
+        .admin-container { max-width: 900px; margin: 2rem auto; padding: 0 1rem; position: relative; z-index: 1; }
+        .admin-section {
+            margin-bottom: 1.5rem;
+            padding: 1.75rem;
+            border: 1px solid var(--border-color);
+            border-radius: var(--radius-lg);
+            background: var(--card-bg);
+            transition: border-color var(--transition-fast);
+        }
+        .admin-section:hover { border-color: var(--border-hover); }
+        .admin-section h2 {
+            margin: 0 0 0.5rem;
+            font-size: 1.1rem;
+            font-weight: 600;
+        }
+        .admin-section p { font-size: 0.9rem; margin-bottom: 1rem; }
+        .admin-row { display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; }
+        .admin-row select {
+            padding: 0.6rem 1rem;
+            border-radius: var(--radius-sm);
+            border: 1px solid var(--border-color);
+            background: var(--surface-bg);
+            color: var(--primary-text);
+            font-family: inherit;
+            font-size: 0.9rem;
+            cursor: pointer;
+            transition: all var(--transition-fast);
+            min-width: 200px;
+        }
+        .admin-row select:focus {
+            outline: none;
+            border-color: var(--accent);
+            box-shadow: 0 0 0 3px var(--accent-subtle);
+        }
+        .admin-row button {
+            padding: 0.6rem 1.25rem;
+            border-radius: var(--radius-sm);
+            border: 1px solid var(--border-color);
+            background: var(--surface-bg);
+            color: var(--primary-text);
+            font-family: inherit;
+            font-size: 0.85rem;
+            font-weight: 500;
+            cursor: pointer;
+            transition: all var(--transition-fast);
+        }
+        .admin-row button:hover {
+            background: var(--accent-subtle);
+            border-color: var(--accent-border);
+            color: var(--accent-hover);
+        }
+        #result-area {
+            white-space: pre-wrap;
+            font-family: 'SF Mono', 'Fira Code', monospace;
+            font-size: 0.8rem;
+            max-height: 400px;
+            overflow-y: auto;
+            padding: 1.25rem;
+            border-radius: var(--radius-md);
+            background: var(--surface-bg);
+            border: 1px solid var(--border-color);
+            color: var(--secondary-text);
+            line-height: 1.5;
+        }
     </style>
 </head>
 <body>
@@ -26,42 +82,47 @@
         </div>
     </nav>
 
-    <div class="admin-container">
-        <h1>Admin Panel</h1>
-
-        <div class="admin-section">
-            <h2>Select Subject</h2>
-            <div class="admin-row">
-                <select id="subject-select"><option value="">Loading...</option></select>
+    <div class="main-content">
+        <div class="admin-container">
+            <div class="section-header" style="text-align: left; margin-bottom: 2rem;">
+                <span class="utility-text">Administration</span>
+                <h1 style="font-size: 1.8rem; margin: 0.5rem 0;">Admin Panel</h1>
             </div>
-        </div>
 
-        <div class="admin-section">
-            <h2>Graph Maintenance</h2>
-            <p>Rebuild community detection and summaries for the selected subject.</p>
-            <div class="admin-row">
-                <button id="btn-maintenance">Run Maintenance</button>
+            <div class="admin-section">
+                <h2>Select Subject</h2>
+                <div class="admin-row">
+                    <select id="subject-select"><option value="">Loading...</option></select>
+                </div>
             </div>
-        </div>
 
-        <div class="admin-section">
-            <h2>Cache Management</h2>
-            <div class="admin-row">
-                <button id="btn-evict">Evict Expired</button>
-                <button id="btn-invalidate">Invalidate All</button>
+            <div class="admin-section">
+                <h2>Graph Maintenance</h2>
+                <p>Rebuild community detection and summaries for the selected subject.</p>
+                <div class="admin-row">
+                    <button id="btn-maintenance">Run Maintenance</button>
+                </div>
             </div>
-        </div>
 
-        <div class="admin-section">
-            <h2>Feedback Summary</h2>
-            <div class="admin-row">
-                <button id="btn-feedback">Load Feedback</button>
+            <div class="admin-section">
+                <h2>Cache Management</h2>
+                <div class="admin-row">
+                    <button id="btn-evict">Evict Expired</button>
+                    <button id="btn-invalidate">Invalidate All</button>
+                </div>
             </div>
-        </div>
 
-        <div class="admin-section">
-            <h2>Result</h2>
-            <div id="result-area">Select a subject and run an action.</div>
+            <div class="admin-section">
+                <h2>Feedback Summary</h2>
+                <div class="admin-row">
+                    <button id="btn-feedback">Load Feedback</button>
+                </div>
+            </div>
+
+            <div class="admin-section">
+                <h2>Result</h2>
+                <div id="result-area">Select a subject and run an action.</div>
+            </div>
         </div>
     </div>
 

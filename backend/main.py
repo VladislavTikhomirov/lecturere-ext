@@ -15,14 +15,6 @@ app = FastAPI(
     version="0.1.0",
 )
 
-@app.on_event("startup")
-async def startup():
-    await create_tables()
-    await ensure_feedback_tables()
-    setup_logging()
-    setup_metrics(app)
-    setup_tracing(app)
-
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:3000"],  # Only allow Express proxy
@@ -30,6 +22,16 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Instrument before startup — middleware can't be added after app starts
+setup_logging()
+setup_metrics(app)
+setup_tracing(app)
+
+@app.on_event("startup")
+async def startup():
+    await create_tables()
+    await ensure_feedback_tables()
 
 @app.get("/")
 def read_root():

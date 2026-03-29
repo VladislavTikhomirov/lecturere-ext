@@ -4,6 +4,11 @@ from typing import Dict, List, Optional
 import lancedb
 from sentence_transformers import SentenceTransformer
 
+# Resolve the lance_db directory relative to the project's backend/ folder,
+# so the path is stable regardless of the working directory.
+_BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+_LANCE_DB_DIR = os.path.join(_BACKEND_DIR, "lance_db")
+
 
 def embed_and_store(
     chunks: List[str],
@@ -62,7 +67,7 @@ def embed_and_store(
             }
         )
 
-    db_path = f"backend/lance_db/{subject_id}.db"
+    db_path = os.path.join(_LANCE_DB_DIR, f"{subject_id}.db")
     os.makedirs(os.path.dirname(db_path), exist_ok=True)
     db = lancedb.connect(db_path)
     table_name = "documents"

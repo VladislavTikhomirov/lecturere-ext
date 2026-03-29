@@ -12,6 +12,7 @@ class QueryRequest(BaseModel):
     parameters: Optional[Dict[str, Any]] = None
     context: Optional[Dict[str, Any]] = None
     features: FeatureFlags = Field(default_factory=FeatureFlags)
+    photo_ids: Optional[List[int]] = None
 
 class IngestionRequest(BaseModel):
     documents: List[Dict[str, Any]]

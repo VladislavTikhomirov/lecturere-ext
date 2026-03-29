@@ -6,7 +6,7 @@ const nodemailer = require('nodemailer');
 const jwt = require('jsonwebtoken');
 const multer = require('multer');
 const fs = require('fs');
-const fetch = require('node-fetch');
+const fetch = (...args) => import('node-fetch').then(({default: f}) => f(...args));
 const FormData = require('form-data');
 const cookieParser = require('cookie-parser');
 const cors = require('cors');
@@ -14,7 +14,7 @@ require('dotenv').config();
 
 const app = express();
 const port = 3000;
-const BACKEND_URL = process.env.BACKEND_URL || '${BACKEND_URL}';
+const BACKEND_URL = process.env.BACKEND_URL || 'http://127.0.0.1:8000';
 
 // Create uploads directory if it doesn't exist
 const uploadDir = 'uploads';
@@ -32,6 +32,17 @@ const storage = multer.diskStorage({
 });
 
 const upload = multer({ storage: storage });
+
+// Photo upload config — MIME filter + 10MB limit
+const photoUpload = multer({
+    storage: storage,
+    limits: { fileSize: 10 * 1024 * 1024 },
+    fileFilter: function (req, file, cb) {
+        const allowed = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+        if (allowed.includes(file.mimetype)) cb(null, true);
+        else cb(new Error('Only image files (JPEG, PNG, WEBP, GIF) are allowed'), false);
+    }
+});
 
 // IMPORTANT: For production, you should replace 'http://localhost:3000'
 // and 'null' (for the extension) with your specific frontend and extension origins.
@@ -452,6 +463,227 @@ app.post('/api/subjects', verifyToken, (req, res) => {
     });
 });
 
+// Delete a subject (cascades to conversations, documents, chat_history)
+app.delete('/api/subjects/:id', verifyToken, (req, res) => {
+    const subjectId = req.params.id;
+    // Verify ownership
+    db.get("SELECT id FROM subjects WHERE id = ? AND user_id = ?", [subjectId, req.authData.id], (err, row) => {
+        if (err) return res.status(500).json({ error: err.message });
+        if (!row) return res.status(404).json({ error: "Subject not found" });
+
+        // Delete in order: chat_history → documents → conversations → subject
+        db.serialize(() => {
+            db.run("DELETE FROM chat_history WHERE subject_id = ?", [subjectId]);
+            db.run("DELETE FROM photos WHERE subject_id = ?", [subjectId]);
+            db.run("DELETE FROM documents WHERE subject_id = ?", [subjectId]);
+            db.run("DELETE FROM conversations WHERE subject_id = ?", [subjectId]);
+            db.run("DELETE FROM subjects WHERE id = ?", [subjectId], async function(err) {
+                if (err) return res.status(500).json({ error: err.message });
+                // Clean up LanceDB data in Python backend
+                try {
+                    await fetch(`${BACKEND_URL}/api/subjects/${subjectId}`, { method: 'DELETE' });
+                } catch (e) { /* best-effort cleanup */ }
+                res.json({ message: "success" });
+            });
+        });
+    });
+});
+
+// Rename a subject
+app.put('/api/subjects/:id', verifyToken, (req, res) => {
+    const { name } = req.body;
+    db.run("UPDATE subjects SET name = ? WHERE id = ? AND user_id = ?",
+        [name, req.params.id, req.authData.id], function(err) {
+            if (err) return res.status(500).json({ error: err.message });
+            if (this.changes === 0) return res.status(404).json({ error: "Subject not found" });
+            res.json({ message: "success" });
+        });
+});
+
+// --- Conversations ---
+
+// Get all conversations for a subject
+app.get('/api/subjects/:id/conversations', verifyToken, (req, res) => {
+    const sql = "SELECT * FROM conversations WHERE subject_id = ? ORDER BY created_at DESC";
+    db.all(sql, [req.params.id], (err, rows) => {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json({ message: "success", data: rows });
+    });
+});
+
+// Create a new conversation
+app.post('/api/subjects/:id/conversations', verifyToken, (req, res) => {
+    const { name } = req.body;
+    const sql = "INSERT INTO conversations (subject_id, name) VALUES (?, ?)";
+    db.run(sql, [req.params.id, name || 'New Conversation'], function(err) {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json({ message: "success", data: { id: this.lastID } });
+    });
+});
+
+// Rename a conversation
+app.put('/api/subjects/:id/conversations/:convId', verifyToken, (req, res) => {
+    const { name } = req.body;
+    db.run("UPDATE conversations SET name = ? WHERE id = ? AND subject_id = ?",
+        [name, req.params.convId, req.params.id], function(err) {
+            if (err) return res.status(500).json({ error: err.message });
+            if (this.changes === 0) return res.status(404).json({ error: "Conversation not found" });
+            res.json({ message: "success" });
+        });
+});
+
+// Delete a conversation (cascades chat + unlinks documents)
+app.delete('/api/subjects/:id/conversations/:convId', verifyToken, (req, res) => {
+    const convId = req.params.convId;
+    db.serialize(() => {
+        db.run("DELETE FROM chat_history WHERE conversation_id = ?", [convId]);
+        db.run("DELETE FROM photos WHERE conversation_id = ?", [convId]);
+        db.run("UPDATE documents SET conversation_id = NULL WHERE conversation_id = ?", [convId]);
+        db.run("DELETE FROM conversations WHERE id = ? AND subject_id = ?", [convId, req.params.id], function(err) {
+            if (err) return res.status(500).json({ error: err.message });
+            res.json({ message: "success" });
+        });
+    });
+});
+
+// Get documents for a specific conversation
+app.get('/api/subjects/:id/conversations/:convId/documents', verifyToken, (req, res) => {
+    const sql = "SELECT * FROM documents WHERE conversation_id = ?";
+    db.all(sql, [req.params.convId], (err, rows) => {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json({ message: "success", data: rows });
+    });
+});
+
+// Upload document to a conversation
+app.post('/api/subjects/:id/conversations/:convId/documents', verifyToken, upload.single('document'), (req, res) => {
+    const { file } = req;
+    if (!file) return res.status(400).json({ error: "Please upload a file" });
+
+    const sql = "INSERT INTO documents (subject_id, conversation_id, file_name, file_path) VALUES (?,?,?,?)";
+    const params = [req.params.id, req.params.convId, file.originalname, file.path];
+
+    db.run(sql, params, async function(err) {
+        if (err) return res.status(400).json({ error: err.message });
+        const documentId = this.lastID;
+
+        try {
+            const form = new FormData();
+            form.append('file', fs.createReadStream(file.path), file.originalname);
+            const pythonResponse = await fetch(`${BACKEND_URL}/api/subjects/${req.params.id}/documents`, {
+                method: 'POST', body: form, headers: form.getHeaders(),
+            });
+            if (!pythonResponse.ok) {
+                console.error(`Python ingestion failed: ${await pythonResponse.text()}`);
+                return res.status(500).json({ error: "Backend processing failed." });
+            }
+            res.json({ message: "success", data: { id: documentId } });
+        } catch (error) {
+            console.error('Error proxying to python backend for ingestion:', error);
+            res.status(500).json({ error: "Failed to trigger backend processing." });
+        }
+    });
+});
+
+// Get chat history for a conversation
+app.get('/api/subjects/:id/conversations/:convId/chathistory', verifyToken, (req, res) => {
+    const sql = "SELECT * FROM chat_history WHERE conversation_id = ? AND user_id = ? ORDER BY timestamp ASC";
+    db.all(sql, [req.params.convId, req.authData.id], (err, rows) => {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json({ message: "success", data: rows });
+    });
+});
+
+// Save chat message to a conversation
+app.post('/api/subjects/:id/conversations/:convId/chathistory', verifyToken, (req, res) => {
+    const { message, sender } = req.body;
+    const sql = "INSERT INTO chat_history (subject_id, conversation_id, user_id, message, sender) VALUES (?,?,?,?,?)";
+    db.run(sql, [req.params.id, req.params.convId, req.authData.id, message, sender], function(err) {
+        if (err) return res.status(400).json({ error: err.message });
+        res.json({ message: "success", data: { id: this.lastID } });
+    });
+});
+
+// --- Photos ---
+
+// Upload photo to a conversation
+app.post('/api/subjects/:id/conversations/:convId/photos', verifyToken, photoUpload.single('photo'), async (req, res) => {
+    const { file } = req;
+    if (!file) return res.status(400).json({ error: "Please upload an image file" });
+
+    try {
+        // Proxy to Python backend for processing
+        const form = new FormData();
+        form.append('file', fs.createReadStream(file.path), file.originalname);
+        const pythonResponse = await fetch(`${BACKEND_URL}/api/subjects/${req.params.id}/photos`, {
+            method: 'POST', body: form, headers: form.getHeaders(),
+        });
+
+        if (!pythonResponse.ok) {
+            const errText = await pythonResponse.text();
+            console.error('Photo processing failed:', errText);
+            fs.unlinkSync(file.path); // clean up temp file
+            return res.status(400).json({ error: errText });
+        }
+
+        const result = await pythonResponse.json();
+
+        // Insert into photos table
+        const sql = `INSERT INTO photos (subject_id, conversation_id, original_filename, original_path, processed_path, thumbnail_path, metadata_json) VALUES (?,?,?,?,?,?,?)`;
+        db.run(sql, [
+            req.params.id,
+            req.params.convId,
+            result.original_filename,
+            result.original_path,
+            result.processed_path,
+            result.thumbnail_path,
+            JSON.stringify(result.metadata || {}),
+        ], function(err) {
+            // Clean up the multer temp file
+            try { fs.unlinkSync(file.path); } catch (e) {}
+
+            if (err) return res.status(500).json({ error: err.message });
+            res.json({ message: "success", data: { id: this.lastID, thumbnail_path: result.thumbnail_path } });
+        });
+
+    } catch (error) {
+        try { fs.unlinkSync(file.path); } catch (e) {}
+        console.error('Error uploading photo:', error);
+        res.status(500).json({ error: "Failed to process photo." });
+    }
+});
+
+// List photos for a conversation
+app.get('/api/subjects/:id/conversations/:convId/photos', verifyToken, (req, res) => {
+    const sql = "SELECT id, original_filename, thumbnail_path, uploaded_at FROM photos WHERE conversation_id = ? ORDER BY uploaded_at DESC";
+    db.all(sql, [req.params.convId], (err, rows) => {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json({ message: "success", data: rows });
+    });
+});
+
+// Serve photo thumbnail
+app.get('/api/subjects/:id/photos/:photoId/thumbnail', verifyToken, (req, res) => {
+    db.get("SELECT thumbnail_path FROM photos WHERE id = ? AND subject_id = ?", [req.params.photoId, req.params.id], (err, row) => {
+        if (err) return res.status(500).json({ error: err.message });
+        if (!row) return res.status(404).json({ error: "Photo not found" });
+        const filePath = path.resolve(row.thumbnail_path);
+        if (!fs.existsSync(filePath)) return res.status(404).json({ error: "Thumbnail file not found" });
+        res.sendFile(filePath);
+    });
+});
+
+// Serve full processed photo
+app.get('/api/subjects/:id/photos/:photoId/file', verifyToken, (req, res) => {
+    db.get("SELECT processed_path, original_filename FROM photos WHERE id = ? AND subject_id = ?", [req.params.photoId, req.params.id], (err, row) => {
+        if (err) return res.status(500).json({ error: err.message });
+        if (!row) return res.status(404).json({ error: "Photo not found" });
+        const filePath = path.resolve(row.processed_path);
+        if (!fs.existsSync(filePath)) return res.status(404).json({ error: "Photo file not found" });
+        res.sendFile(filePath);
+    });
+});
+
 // Get all documents for a specific subject
 app.get('/api/subjects/:id/documents', verifyToken, (req, res) => {
     const sql = "SELECT * FROM documents WHERE subject_id = ?";
@@ -464,6 +696,21 @@ app.get('/api/subjects/:id/documents', verifyToken, (req, res) => {
             "message":"success",
             "data":rows
         })
+    });
+});
+
+// Serve a document file
+app.get('/api/subjects/:id/documents/:docId/file', verifyToken, (req, res) => {
+    const sql = "SELECT file_name, file_path FROM documents WHERE id = ? AND subject_id = ?";
+    db.get(sql, [req.params.docId, req.params.id], (err, row) => {
+        if (err) return res.status(500).json({ error: err.message });
+        if (!row) return res.status(404).json({ error: "Document not found" });
+
+        const filePath = path.resolve(row.file_path);
+        if (!fs.existsSync(filePath)) {
+            return res.status(404).json({ error: "File not found on disk" });
+        }
+        res.download(filePath, row.file_name);
     });
 });
 

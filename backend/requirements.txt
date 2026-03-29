@@ -20,3 +20,4 @@ python-docx
 jose
 passlib
 pydantic[email]
+Pillow

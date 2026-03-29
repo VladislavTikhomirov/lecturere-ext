@@ -18,6 +18,9 @@ CACHE_TABLE = "_query_cache"
 EMBEDDING_MODEL = "all-MiniLM-L6-v2"
 DEFAULT_TTL = 3600  # seconds
 
+_BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_LANCE_DB_DIR = os.path.join(_BACKEND_DIR, "lance_db")
+
 
 class CacheManager:
     """
@@ -43,7 +46,7 @@ class CacheManager:
         self.similarity_threshold = similarity_threshold
         self._model = SentenceTransformer(embedding_model)
 
-        self._db_path = f"backend/lance_db/{subject_id}.db"
+        self._db_path = os.path.join(_LANCE_DB_DIR, f"{subject_id}.db")
         os.makedirs(os.path.dirname(self._db_path), exist_ok=True)
         self._db = lancedb.connect(self._db_path)
 

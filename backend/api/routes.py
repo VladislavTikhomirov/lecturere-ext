@@ -8,6 +8,12 @@ from infrastructure.feedback_loop import record_feedback, get_feedback_summary
 from infrastructure.graph_maintenance import run_maintenance
 from infrastructure.cache_manager import CacheManager
 import shutil
+import os
+import json
+
+_BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_UPLOADS_DIR = os.path.join(_BACKEND_DIR, "uploads")
+os.makedirs(_UPLOADS_DIR, exist_ok=True)
 
 router = APIRouter()
 
@@ -22,8 +28,40 @@ async def _sse_wrap(generator):
     yield "data: [DONE]\n\n"
 
 @router.post("/subjects/{subject_id}/query", tags=["Query"])
-async def run_query(subject_id: int, query: QueryRequest):
-    stream = route_query(query.text, subject_id, enable_cache=query.features.enable_semantic_cache, enable_multi_hop=query.features.enable_multi_hop)
+async def run_query(subject_id: int, query: QueryRequest, db=Depends(get_db_connection)):
+    # Fetch the subject name so the pipeline can tailor answers to the discipline
+    subject_name = None
+    photo_paths = []
+    try:
+        cursor = await db.execute("SELECT name FROM subjects WHERE id = ?", (subject_id,))
+        row = await cursor.fetchone()
+        await cursor.close()
+        subject_name = row["name"] if row else None
+
+        # Look up photo paths if photo_ids were sent
+        if query.photo_ids:
+            placeholders = ",".join("?" for _ in query.photo_ids)
+            cursor = await db.execute(
+                f"SELECT processed_path FROM photos WHERE id IN ({placeholders}) AND subject_id = ?",
+                (*query.photo_ids, subject_id),
+            )
+            rows = await cursor.fetchall()
+            await cursor.close()
+            photo_paths = [r["processed_path"] for r in rows if r["processed_path"]]
+    except Exception:
+        pass
+    finally:
+        if db:
+            await close_db_connection(db)
+
+    stream = route_query(
+        query.text,
+        subject_id,
+        subject_name=subject_name,
+        enable_cache=query.features.enable_semantic_cache,
+        enable_multi_hop=query.features.enable_multi_hop,
+        photo_paths=photo_paths,
+    )
     return StreamingResponse(_sse_wrap(stream), media_type='text/event-stream')
 
 @router.post("/subjects/{subject_id}/feedback", tags=["Feedback"])
@@ -71,24 +109,26 @@ async def create_subject(subject: Subject, db = Depends(get_db_connection)):
         if db:
             await close_db_connection(db)
 
+@router.delete("/subjects/{subject_id}", tags=["Subjects"])
+async def delete_subject(subject_id: int):
+    """Clean up LanceDB and upload data when a subject is deleted."""
+    import shutil as _shutil
+
+    # Remove the LanceDB directory for this subject
+    lance_dir = os.path.join(_BACKEND_DIR, "lance_db", f"{subject_id}.db")
+    if os.path.exists(lance_dir):
+        _shutil.rmtree(lance_dir, ignore_errors=True)
+
+    return JSONResponse(content={"status": "deleted", "subject_id": subject_id})
+
 @router.post("/subjects/{subject_id}/documents", tags=["Documents"])
-async def create_upload_file(subject_id: int, file: UploadFile = File(...), db=Depends(get_db_connection)):
-    file_path = f"uploads/{file.filename}"
+async def create_upload_file(subject_id: int, file: UploadFile = File(...)):
+    file_path = os.path.join(_UPLOADS_DIR, file.filename)
     with open(file_path, "wb") as buffer:
         shutil.copyfileobj(file.file, buffer)
 
-    try:
-        cursor = await db.execute(
-            "INSERT INTO documents (subject_id, file_name, file_path) VALUES (?, ?, ?)",
-            (subject_id, file.filename, file_path)
-        )
-        await db.commit()
-        await cursor.close()
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-    finally:
-        if db:
-            await close_db_connection(db)
+    # Note: the DB record is created by the Express server before proxying here.
+    # This endpoint only handles file storage + ingestion.
 
     chunk_count = await process_file_async(file_path, subject_id)
 
@@ -101,6 +141,24 @@ async def create_upload_file(subject_id: int, file: UploadFile = File(...), db=D
         "chunk_count": chunk_count,
         "maintenance": maintenance_result,
     }
+
+@router.post("/subjects/{subject_id}/photos", tags=["Photos"])
+async def upload_photo(subject_id: int, file: UploadFile = File(...)):
+    """Process and store a photo upload. Skips the text/vector pipeline."""
+    from tools.photo_ingestor import process_photo
+
+    try:
+        result = await process_photo(file)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    return JSONResponse(content={
+        "original_path": result["original_path"],
+        "processed_path": result["processed_path"],
+        "thumbnail_path": result["thumbnail_path"],
+        "metadata": result["metadata"],
+        "original_filename": result["original_filename"],
+    })
 
 @router.post("/subjects/{subject_id}/maintenance", tags=["Maintenance"])
 async def trigger_maintenance(subject_id: int):

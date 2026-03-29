@@ -17,6 +17,9 @@ from sentence_transformers import SentenceTransformer
 SUMMARY_MODEL = "gemma:2b"
 EMBEDDING_MODEL = "all-MiniLM-L6-v2"
 
+_BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_LANCE_DB_DIR = os.path.join(_BACKEND_DIR, "lance_db")
+
 
 # ---------------------------------------------------------------------------
 # 1. Build a full graph from all stored chunks for a subject
@@ -24,7 +27,7 @@ EMBEDDING_MODEL = "all-MiniLM-L6-v2"
 
 def _load_chunks(subject_id: int) -> List[Dict]:
     """Load every chunk from the LanceDB table for a subject."""
-    db_path = f"backend/lance_db/{subject_id}.db"
+    db_path = os.path.join(_LANCE_DB_DIR, f"{subject_id}.db")
     db = lancedb.connect(db_path)
     table = db.open_table("documents")
     return table.to_pandas().to_dict("records")
@@ -175,7 +178,7 @@ def _store_summaries(
             }
         )
 
-    db_path = f"backend/lance_db/{subject_id}.db"
+    db_path = os.path.join(_LANCE_DB_DIR, f"{subject_id}.db")
     os.makedirs(os.path.dirname(db_path), exist_ok=True)
     db = lancedb.connect(db_path)
     table_name = "documents"

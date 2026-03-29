@@ -24,21 +24,64 @@
 
     <div class="main-content">
         <div class="container">
-            <section class="welcome-section">
-                <h2>Welcome to Lecturer.AI</h2>
+            <section class="hero reveal">
+                <div class="welcome-section">
+                    <h2>AI-Powered Learning</h2>
+                </div>
+                <h1>Transform Your<br><span class="gradient-text">Learning Experience</span></h1>
+                <p>An intelligent tool to turn your university course materials into a searchable, interactive knowledge base powered by Graph RAG.</p>
+                <div class="hero-pills">
+                    <span class="pill">Knowledge Graphs</span>
+                    <span class="pill">Semantic Search</span>
+                    <span class="pill">AI Tutor</span>
+                    <span class="pill">Multi-hop Reasoning</span>
+                </div>
+                <a href="/register" class="btn btn-accent">Get Started</a>
+                <a href="#features" class="btn btn-secondary" style="margin-left: 0.75rem;">Learn More</a>
             </section>
-            <section class="hero">
-                <h1>Transform Your Learning</h1>
-                <p>An intelligent tool to turn your university course materials into a searchable, interactive knowledge base.</p>
-                <a href="/register" class="btn">Get Started</a>
+
+            <section id="features" class="reveal" style="padding: 2rem 0 1.5rem;">
+                <div class="section-header">
+                    <span class="utility-text">How it Works</span>
+                    <h2>Built for <span class="gradient-text">Deep Understanding</span></h2>
+                    <p>Not another chatbot. A knowledge engine that connects ideas across your entire course material.</p>
+                </div>
+                <div class="features-grid">
+                    <div class="feature-card reveal">
+                        <div class="feature-icon">&#x1F4C4;</div>
+                        <h3>Upload Anything</h3>
+                        <p>PDFs, PowerPoints, Word docs, text files. Your materials are parsed, chunked, and embedded into a vector knowledge base.</p>
+                    </div>
+                    <div class="feature-card reveal">
+                        <div class="feature-icon">&#x1F578;</div>
+                        <h3>Knowledge Graphs</h3>
+                        <p>Entities and relationships are extracted from your content, building an interconnected graph that reveals how concepts relate.</p>
+                    </div>
+                    <div class="feature-card reveal">
+                        <div class="feature-icon">&#x1F50D;</div>
+                        <h3>Smart Retrieval</h3>
+                        <p>Queries are classified by complexity. Simple lookups, multi-hop reasoning, and community-level analysis — the right strategy for every question.</p>
+                    </div>
+                    <div class="feature-card reveal">
+                        <div class="feature-icon">&#x1F9E0;</div>
+                        <h3>Community Detection</h3>
+                        <p>The Leiden algorithm discovers topic clusters in your knowledge graph, enabling broad analytical questions that span multiple documents.</p>
+                    </div>
+                    <div class="feature-card reveal">
+                        <div class="feature-icon">&#x26A1;</div>
+                        <h3>Semantic Caching</h3>
+                        <p>Similar queries are served instantly from cache. Responses are validated before caching to ensure quality stays high.</p>
+                    </div>
+                    <div class="feature-card reveal">
+                        <div class="feature-icon">&#x1F6E1;</div>
+                        <h3>Validated Responses</h3>
+                        <p>Every answer passes through hallucination detection, source grounding, toxicity filtering, and factual consistency checks.</p>
+                    </div>
+                </div>
             </section>
 
             <div class="bento-container">
                 <div class="bento-scroll-wrapper">
-                    <div id="get-started-prompt" style="opacity: 0;">
-                        <p>Get started below</p>
-                        <div class="arrow"></div>
-                    </div>
                     <section class="bento-grid">
                         <div class="bento-item">
                             <h2>Rethinking Education</h2>
@@ -69,11 +112,11 @@
                 </div>
             </div>
 
-            <section id="docs" class="bento-item">
+            <section id="docs" class="bento-item reveal" style="margin-top: 2rem;">
                 <h2>Documentation</h2>
                 <div class="doc-section">
                     <h3>Installation Guide</h3>
-                    <p>To get started with the Canvas Crawler, you'll need to have Node.js and Python installed on your system. First, clone the repository from GitHub. Then, navigate to the `website` directory and run `npm install` to install the necessary Node.js packages. Next, navigate to the `backend` directory, create a Python virtual environment, and run `pip install -r requirements.txt` to install the Python dependencies.</p>
+                    <p>To get started with the Canvas Crawler, you'll need to have Node.js and Python installed on your system. First, clone the repository from GitHub. Then, navigate to the <code>website</code> directory and run <code>npm install</code> to install the necessary Node.js packages. Next, navigate to the <code>backend</code> directory, create a Python virtual environment, and run <code>pip install -r requirements.txt</code> to install the Python dependencies.</p>
                     <pre><code>git clone [Insert Git Repo Link]
 cd canvas-crawler/website
 npm install
@@ -84,7 +127,7 @@ pip install -r requirements.txt</code></pre>
                 </div>
             </section>
 
-            <section class="bento-item about-me-bottom">
+            <section class="bento-item about-me-bottom reveal">
                 <h2>About Me</h2>
                 <p>I am a student at Kingston University with a passion for building tools that make learning more effective. This project was born from a desire to streamline my own study workflow.</p>
             </section>

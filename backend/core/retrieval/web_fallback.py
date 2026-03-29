@@ -15,6 +15,9 @@ from tavily import TavilyClient
 
 from ingestion import process_file
 
+_BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+_UPLOADS_DIR = os.path.join(_BACKEND_DIR, "uploads")
+
 # --- Configuration ---
 QUERY_EXPANSION_MODEL = 'gemma2:2b'
 SYNTHESIS_MODEL = 'llama3.1:8b'
@@ -22,22 +25,34 @@ TAVILY_SEARCH_DEPTH = "advanced"
 
 # --- 1. Query Expansion using a Lightweight LLM ---
 
-async def expand_query(query: str) -> List[str]:
+async def expand_query(query: str, subject_name: str = None) -> List[str]:
     """
     Uses a lightweight LLM to expand a user's query into multiple related
-    search queries.
+    search queries, tailored to the student's academic discipline.
     """
-    print(f"Expanding query: '{query}' using {QUERY_EXPANSION_MODEL}")
+    print(f"Expanding query: '{query}' (subject: {subject_name}) using {QUERY_EXPANSION_MODEL}")
+
+    subject_instruction = ""
+    if subject_name:
+        subject_instruction = f"""
+    CRITICAL: The student is studying **{subject_name}**. All expanded queries MUST be relevant
+    to {subject_name}. Interpret ambiguous terms in the context of {subject_name}.
+    For example, if the subject is "Computer Science" and the query mentions "transformers",
+    search for transformer neural networks, NOT electrical transformers or Transformers robots.
+    If the subject is "Art" and the query mentions "transformers", search for the Transformers
+    franchise, media, or pop culture — NOT electrical engineering."""
 
     prompt = f"""
     You are an expert search query optimizer. Your task is to expand a single user query
     into 3-5 related, effective search queries that can be used to find academic papers,
     dissertations, and high-quality technical articles on the web.
+    {subject_instruction}
 
     Return your response as a JSON object with a single key "queries" which contains a list of strings.
 
     For example:
     User Query: "papers on transformers"
+    Subject: "Computer Science"
     {{
         "queries": [
             "transformer neural network architecture research papers",
@@ -49,6 +64,7 @@ async def expand_query(query: str) -> List[str]:
     }}
 
     User Query: "{query}"
+    Subject: "{subject_name or 'General'}"
     """
 
     try:
@@ -100,7 +116,7 @@ async def search_tavily(search_queries: List[str], api_key: str) -> List[Dict]:
 
 # --- 3. Content Extraction and Routing ---
 
-async def fetch_and_parse(result: Dict) -> Dict:
+async def fetch_and_parse(result: Dict, subject_id: int = None) -> Dict:
     """
     Fetches content from a URL, routing to the PDF pipeline if necessary.
     """
@@ -108,7 +124,7 @@ async def fetch_and_parse(result: Dict) -> Dict:
     print(f"Fetching and parsing: {url}")
 
     if url.lower().endswith('.pdf'):
-        download_path = f"uploads/{os.path.basename(url)}"
+        download_path = os.path.join(_UPLOADS_DIR, os.path.basename(url))
         try:
             async with httpx.AsyncClient() as client:
                 response = await client.get(url, follow_redirects=True)
@@ -116,12 +132,20 @@ async def fetch_and_parse(result: Dict) -> Dict:
                 with open(download_path, "wb") as f:
                     f.write(response.content)
 
-            print(f"  -> Downloaded PDF, processing with ingestion pipeline...")
-            process_file(download_path)
-            return {
-                "source": url,
-                "content": f"Successfully downloaded and ingested PDF from {url}. It is now available for direct queries."
-            }
+            if subject_id is not None:
+                print(f"  -> Downloaded PDF, processing with ingestion pipeline...")
+                process_file(download_path, subject_id)
+                return {
+                    "source": url,
+                    "content": f"Successfully downloaded and ingested PDF from {url}. It is now available for direct queries."
+                }
+            else:
+                # No subject_id — extract text for synthesis context instead
+                from ingestion import process_document
+                doc = process_document(download_path, source_type='file')
+                content = doc.get('content', '') if doc else ''
+                print(f"  -> Extracted {len(content)} characters from PDF.")
+                return {"source": url, "content": content}
         except Exception as e:
             print(f"  -> Failed to process PDF {url}: {e}")
             return {"source": url, "content": ""}
@@ -149,11 +173,11 @@ async def fetch_and_parse(result: Dict) -> Dict:
 
 # --- 4. Final Synthesis using a Large LLM ---
 
-async def synthesize_answer(query: str, contexts: List[Dict]) -> AsyncGenerator[str, None]:
+async def synthesize_answer(query: str, contexts: List[Dict], subject_name: str = None) -> AsyncGenerator[str, None]:
     """
     Generates a final answer using a large LLM based on the retrieved web context.
     """
-    print(f"Synthesizing answer for '{query}' using {SYNTHESIS_MODEL}...")
+    print(f"Synthesizing answer for '{query}' (subject: {subject_name}) using {SYNTHESIS_MODEL}...")
 
     context_parts = []
     for ctx in contexts:
@@ -166,22 +190,23 @@ async def synthesize_answer(query: str, contexts: List[Dict]) -> AsyncGenerator[
 
     context_str = "\n\n---\n\n".join(context_parts)
 
+    subject_instruction = ""
+    if subject_name:
+        subject_instruction = f"""
+    IMPORTANT: The student is studying **{subject_name}**. Interpret the query and all terminology
+    strictly within the context of {subject_name}. Ambiguous terms must be understood as a
+    {subject_name} student would use them. Ignore search results that are about a different
+    discipline's interpretation of the same terms."""
+
     prompt = f"""
     You are an academic research assistant. Your task is to answer the user's query based *exclusively*
     on the provided web context below.
+    {subject_instruction}
 
     Follow these rules strictly:
     1. Base your entire answer on the provided context. Do not use any external knowledge.
     2. If the context is insufficient to answer the query, state that you cannot provide a definitive answer with the given information.
     3. After your main answer, create a "References" section and list the URL of every source that was checked.
-
-    Example Response:
-    The Transformer architecture, introduced by Vaswani et al., relies on a self-attention mechanism that allows it to weigh the importance of different words in the input sequence. This enables parallel processing of tokens, a significant advantage over recurrent models...
-
-    References:
-    - https://arxiv.org/pdf/1706.03762.pdf
-    - https://en.wikipedia.org/wiki/Transformer_(machine_learning_model)
-    - https://example.com/some-other-source [Content could not be fetched]
     ---
     Provided Context:
     {context_str}
@@ -207,7 +232,7 @@ async def synthesize_answer(query: str, contexts: List[Dict]) -> AsyncGenerator[
 
 # --- Main Pipeline Orchestrator ---
 
-async def run_fallback_pipeline(initial_query: str, tavily_api_key: str) -> AsyncGenerator[str, None]:
+async def run_fallback_pipeline(initial_query: str, tavily_api_key: str, subject_id: int = None, subject_name: str = None) -> AsyncGenerator[str, None]:
     """
     Executes the full web-search fallback pipeline.
     """
@@ -216,8 +241,10 @@ async def run_fallback_pipeline(initial_query: str, tavily_api_key: str) -> Asyn
         return
 
     yield "STATUS: No local results found. Starting web fallback...\n"
+    if subject_name:
+        yield f"STATUS: Tailoring search to subject: {subject_name}\n"
     yield "STATUS: Expanding query...\n"
-    expanded_queries = await expand_query(initial_query)
+    expanded_queries = await expand_query(initial_query, subject_name=subject_name)
 
     yield f"STATUS: Searching web for {len(expanded_queries)} queries...\n"
     search_results = await search_tavily(expanded_queries, tavily_api_key)
@@ -227,11 +254,11 @@ async def run_fallback_pipeline(initial_query: str, tavily_api_key: str) -> Asyn
         return
 
     yield f"STATUS: Fetching and parsing {len(search_results)} sources...\n"
-    fetch_tasks = [fetch_and_parse(result) for result in search_results]
+    fetch_tasks = [fetch_and_parse(result, subject_id=subject_id) for result in search_results]
     contexts = await asyncio.gather(*fetch_tasks)
 
     yield "STATUS: Synthesizing final answer...\n\n"
-    final_answer_stream = synthesize_answer(initial_query, contexts)
+    final_answer_stream = synthesize_answer(initial_query, contexts, subject_name=subject_name)
 
     async for chunk in final_answer_stream:
         yield chunk

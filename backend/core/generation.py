@@ -54,6 +54,7 @@ def generate_response(
     search_results: List[Dict],
     model: str = DEFAULT_MODEL,
     community_summaries: Optional[List[str]] = None,
+    subject_name: Optional[str] = None,
 ) -> Generator[str, None, None]:
     """
     Builds a context-rich prompt from text chunks, graph relationships, and
@@ -66,6 +67,7 @@ def generate_response(
         model: The Ollama model to use for generation.
         community_summaries: Optional high-level summaries produced by
             ``infrastructure.graph_maintenance`` for broad-level context.
+        subject_name: The academic subject/discipline the student is studying.
 
     Yields:
         Streamed response tokens.
@@ -91,8 +93,15 @@ High-Level Topic Summaries (broad context from the knowledge graph):
 {joined}
 """
 
-    prompt = f"""You are an academic assistant AI. Your task is to answer the user's question based *exclusively* on the provided context below. Do not use any external knowledge or prior training.
+    subject_section = ""
+    if subject_name:
+        subject_section = f"""
+IMPORTANT — Academic Discipline Context:
+The student is studying **{subject_name}**. You MUST interpret their question and all terminology within the context of {subject_name}. Ambiguous terms should be understood as they would be used in {subject_name}. For example, "transformer" means a neural network architecture in Computer Science, an electrical device in Physics, and a shape-shifting robot franchise in Art/Media Studies. Always tailor your answer to a {subject_name} student.
+"""
 
+    prompt = f"""You are an academic assistant AI. Your task is to answer the user's question based *exclusively* on the provided context below. Do not use any external knowledge or prior training.
+{subject_section}
 Follow these rules strictly:
 1.  Base your entire answer on the provided context.
 2.  If the context does not contain the information needed to answer the question, you MUST state: "Based on the provided documents, I cannot answer this question." Do not try to infer or guess.

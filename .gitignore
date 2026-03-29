@@ -8,3 +8,7 @@
 /website/public/vlad.jpeg
 /plan.txt
 /agent_feedback.txt
+/website/uploads
+/backend/__pycache__
+/.claude
+/.vscode

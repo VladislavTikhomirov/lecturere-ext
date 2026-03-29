@@ -12,6 +12,10 @@ def setup_metrics(app):
     Instrumentator().instrument(app).expose(app)
 
 def setup_tracing(app):
+    otlp_endpoint = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT")
+    if not otlp_endpoint:
+        # No collector configured — skip tracing to avoid noisy errors
+        return
     provider = TracerProvider()
     processor = BatchSpanProcessor(OTLPSpanExporter())
     provider.add_span_processor(processor)

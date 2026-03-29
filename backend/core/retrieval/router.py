@@ -136,12 +136,70 @@ def _vector_graph_community(
 
 
 # ---------------------------------------------------------------------------
+# Think-aloud reasoning (lightweight LLM introspection)
+# ---------------------------------------------------------------------------
+
+THINKING_MODEL = "gemma2:2b"
+
+
+def _think_aloud(query: str, chunks: List[Dict], subject_name: Optional[str] = None) -> str:
+    """
+    Asks a lightweight LLM to briefly reason about the query and the
+    retrieved context — producing a visible "thought train" for the user.
+    """
+    sources = set()
+    concepts = set()
+    for c in chunks[:5]:
+        sources.add(c.get("source", "unknown"))
+        for concept in c.get("concepts", [])[:3]:
+            concepts.add(concept)
+
+    source_list = ", ".join(sources) if sources else "none"
+    concept_list = ", ".join(list(concepts)[:10]) if concepts else "none"
+
+    subject_ctx = ""
+    if subject_name:
+        subject_ctx = f"""
+IMPORTANT: The user is studying **{subject_name}**. Interpret their question strictly within the context of {subject_name}. For example, "transformer" means very different things in Art (Transformers franchise/robots), Physics (electrical device), and Computer Science (neural network architecture). Always answer from the perspective of {subject_name}."""
+
+    prompt = f"""You are an internal reasoning module. Think step-by-step about how to answer the user's question given the retrieved context. Be concise — 3 to 5 short bullet points.
+{subject_ctx}
+
+Format each thought as a single line starting with a dash (-).
+
+User question: "{query}"
+Subject/discipline: {subject_name or "unknown"}
+
+Retrieved from sources: {source_list}
+Key concepts found: {concept_list}
+Number of context chunks: {len(chunks)}
+
+Think through:
+- What the user is really asking, given they are studying {subject_name or "this subject"}
+- Which retrieved concepts are most relevant
+- What approach to take when answering
+- Any gaps in the context"""
+
+    try:
+        response = ollama.generate(
+            model=THINKING_MODEL,
+            prompt=prompt,
+            stream=False,
+        )
+        return response.get("response", "")
+    except Exception as e:
+        print(f"Think-aloud failed (non-fatal): {e}")
+        return ""
+
+
+# ---------------------------------------------------------------------------
 # Main entry point
 # ---------------------------------------------------------------------------
 
 async def route_query(
     query: str,
     subject_id: int,
+    subject_name: Optional[str] = None,
     enable_cache: bool = False,
     enable_multi_hop: bool = False,
 ) -> AsyncGenerator[str, None]:
@@ -163,15 +221,18 @@ async def route_query(
         return
 
     # --- Semantic cache lookup ---
+    yield "STATUS: Checking cache...\n"
     cache = CacheManager(subject_id) if enable_cache else None
     if cache is not None:
         cached = cache.lookup(query)
         if cached is not None:
             print(f"[{time.time()}] Router: serving from cache")
+            yield "STATUS: Found cached answer, serving instantly.\n"
             yield cached
             return
 
     # --- Vector search ---
+    yield "STATUS: Searching knowledge base for relevant documents...\n"
     try:
         results = vector_search.search(query, subject_id)
         if not results:
@@ -180,16 +241,25 @@ async def route_query(
         if "was not found" in str(e) or isinstance(e, FileNotFoundError) or "empty results" in str(e):
             print(f"[{time.time()}] Router: no local data, falling back to web.")
             tavily_api_key = os.environ.get("TAVILY_API_KEY", "")
-            async for chunk in run_fallback_pipeline(query, tavily_api_key):
+            async for chunk in run_fallback_pipeline(query, tavily_api_key, subject_id=subject_id, subject_name=subject_name):
                 yield chunk
             return
         raise
+
+    yield f"STATUS: Found {len(results)} candidate chunks from uploaded documents.\n"
 
     # --- Classify & dispatch ---
     complexity = classify_query(query)
     if enable_multi_hop and complexity == QueryComplexity.SIMPLE:
         complexity = QueryComplexity.COMPLEX
     print(f"[{time.time()}] Router: query classified as {complexity} (multi_hop={enable_multi_hop})")
+
+    strategy_desc = {
+        QueryComplexity.SIMPLE: "Direct lookup — using top vector search results.",
+        QueryComplexity.MODERATE: "Moderate complexity — expanding context via knowledge graph neighbours.",
+        QueryComplexity.COMPLEX: "Complex query — running community detection and multi-hop graph expansion.",
+    }
+    yield f"STATUS: Query classified as {complexity}. {strategy_desc.get(complexity, '')}\n"
 
     if complexity == QueryComplexity.SIMPLE:
         final_chunks = _vector_only(query, results)
@@ -199,14 +269,25 @@ async def route_query(
         final_chunks = _vector_graph_community(query, results)
 
     print(f"[{time.time()}] Router: {len(final_chunks)} chunks selected for context")
+    yield f"STATUS: Selected {len(final_chunks)} chunks as context for the answer.\n"
+
+    # --- Think aloud: stream the LLM's reasoning before the answer ---
+    yield "STATUS: Thinking through the question...\n"
+    reasoning = _think_aloud(query, final_chunks, subject_name=subject_name)
+    if reasoning:
+        for line in reasoning.strip().split("\n"):
+            line = line.strip()
+            if line:
+                yield f"STATUS: {line}\n"
 
     # --- Generate answer ---
+    yield "STATUS: Writing answer...\n"
     from core.generation import generate_response
 
     source_texts = [c.get("text", "") for c in final_chunks if c.get("text")]
 
     response_parts: List[str] = []
-    for chunk in generate_response(query, final_chunks):
+    for chunk in generate_response(query, final_chunks, subject_name=subject_name):
         clean_chunk = filter_toxicity(chunk)
         response_parts.append(clean_chunk)
         yield clean_chunk
