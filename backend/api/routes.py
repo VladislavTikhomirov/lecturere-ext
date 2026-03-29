@@ -160,6 +160,80 @@ async def upload_photo(subject_id: int, file: UploadFile = File(...)):
         "original_filename": result["original_filename"],
     })
 
+@router.get("/subjects/{subject_id}/graph", tags=["Graph"])
+async def get_subject_graph(subject_id: int):
+    """Return concept graph data for visualization (nodes, edges, communities, stats)."""
+    from infrastructure.graph_maintenance import _load_chunks, _build_full_graph, detect_communities
+    import numpy as np
+
+    try:
+        chunks = _load_chunks(subject_id)
+    except Exception as e:
+        return JSONResponse(content={"nodes": [], "edges": [], "communities": [], "stats": {"concepts": 0, "edges": 0, "communities": 0, "documents": 0, "chunks": 0}})
+
+    if not chunks:
+        return JSONResponse(content={"nodes": [], "edges": [], "communities": [], "stats": {"concepts": 0, "edges": 0, "communities": 0, "documents": 0, "chunks": 0}})
+
+    graph = _build_full_graph(chunks)
+    communities = detect_communities(graph)
+
+    # Build community membership map
+    community_map = {}
+    for cidx, members in enumerate(communities):
+        for vidx in members:
+            community_map[vidx] = cidx
+
+    # Count documents (unique sources)
+    sources = set()
+    for c in chunks:
+        src = c.get("source", "")
+        if src and src != "__community_summary__":
+            sources.add(src)
+
+    # Count how many chunks reference each concept
+    from collections import Counter
+    concept_chunk_count = Counter()
+    for chunk in chunks:
+        raw = chunk.get("concepts")
+        if raw is not None:
+            try:
+                for concept in (list(raw) if hasattr(raw, '__iter__') and not isinstance(raw, str) else []):
+                    concept_chunk_count[concept] += 1
+            except (TypeError, ValueError):
+                pass
+
+    # Nodes
+    nodes = []
+    for i in range(graph.vcount()):
+        name = graph.vs[i]["name"]
+        nodes.append({
+            "id": i,
+            "label": name,
+            "community": community_map.get(i, 0),
+            "degree": graph.degree(i),
+            "mentions": concept_chunk_count.get(name, 1),
+        })
+
+    # Edges
+    edges = []
+    for e in graph.es:
+        weight = e["weight"] if "weight" in e.attributes() else 1
+        edges.append({
+            "source": e.source,
+            "target": e.target,
+            "weight": int(weight) if isinstance(weight, (int, float, np.integer, np.floating)) else 1,
+        })
+
+    stats = {
+        "concepts": graph.vcount(),
+        "edges": graph.ecount(),
+        "communities": len(communities),
+        "documents": len(sources),
+        "chunks": len([c for c in chunks if c.get("source") != "__community_summary__"]),
+    }
+
+    return JSONResponse(content={"nodes": nodes, "edges": edges, "communities": len(communities), "stats": stats})
+
 @router.post("/subjects/{subject_id}/maintenance", tags=["Maintenance"])
 async def trigger_maintenance(subject_id: int):
     result = run_maintenance(subject_id)

@@ -498,12 +498,13 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    // Upload all pending photos
+    // Upload all pending photos — returns array of photo IDs
     async function uploadPendingPhotos() {
-        if (!pendingPhotos.length) return;
+        if (!pendingPhotos.length) return [];
 
         const photosToUpload = [...pendingPhotos];
         pendingPhotos = [];
+        const uploadedIds = [];
 
         for (const file of photosToUpload) {
             const formData = new FormData();
@@ -519,7 +520,10 @@ document.addEventListener('DOMContentLoaded', () => {
                     method: 'POST', credentials: 'include',
                     body: formData,
                 });
-                if (!response.ok) {
+                if (response.ok) {
+                    const result = await response.json();
+                    if (result.data && result.data.id) uploadedIds.push(result.data.id);
+                } else {
                     const error = await response.json();
                     alert(error.error || 'Photo upload failed.');
                 }
@@ -527,13 +531,15 @@ document.addEventListener('DOMContentLoaded', () => {
                 alert('Photo upload failed. Make sure both servers are running.');
             }
         }
+
+        return uploadedIds;
     }
 
-    // Upload all pending items and refresh sidebar
+    // Upload all pending items and refresh sidebar — returns uploaded photo IDs
     async function uploadAllPending() {
         const hasFiles = pendingFiles.length > 0;
         const hasPhotos = pendingPhotos.length > 0;
-        if (!hasFiles && !hasPhotos) return;
+        if (!hasFiles && !hasPhotos) return [];
 
         // Show greyed-out chips during upload
         attachedFilesContainer.querySelectorAll('.attached-file-chip').forEach(chip => {
@@ -543,12 +549,14 @@ document.addEventListener('DOMContentLoaded', () => {
         });
 
         await uploadPendingFiles();
-        await uploadPendingPhotos();
+        const photoIds = await uploadPendingPhotos();
 
         attachedFilesContainer.innerHTML = '';
         if (selectedConversationId) {
             loadConversationDocuments(selectedSubjectId, selectedConversationId);
         }
+
+        return photoIds;
     }
 
     // ──────────────────── Feedback ────────────────────
@@ -623,8 +631,8 @@ document.addEventListener('DOMContentLoaded', () => {
         const message = chatInput.value;
         chatInput.value = '';
 
-        // Upload any attached files/photos first
-        await uploadAllPending();
+        // Upload any attached files/photos first — get back photo IDs
+        const photoIds = await uploadAllPending();
 
         const userMessage = document.createElement('div');
         userMessage.classList.add('chat-message', 'user-message');
@@ -634,14 +642,19 @@ document.addEventListener('DOMContentLoaded', () => {
 
         saveChatMessage(selectedSubjectId, selectedConversationId, message, 'user');
 
+        const queryBody = {
+            query: message,
+            enable_semantic_cache: toggleCache.checked,
+            enable_multi_hop: toggleMultiHop.checked,
+        };
+        if (photoIds.length > 0) {
+            queryBody.photo_ids = photoIds;
+        }
+
         const response = await fetch(`/api/subjects/${selectedSubjectId}/query/optimized`, {
             method: 'POST', credentials: 'include',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                query: message,
-                enable_semantic_cache: toggleCache.checked,
-                enable_multi_hop: toggleMultiHop.checked,
-            }),
+            body: JSON.stringify(queryBody),
         });
 
         if (response.ok) {

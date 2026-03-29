@@ -11,7 +11,9 @@
   ],
   "host_permissions": [
     "http://localhost:*/*",
-    "https://*.instructure.com/*"
+    "https://*.instructure.com/*",
+    "https://*/*",
+    "http://*/*"
   ],
   "action": {
     "default_popup": "popup/popup.html",

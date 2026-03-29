@@ -8,7 +8,7 @@ from typing import Dict, Generator, List, Optional
 
 import ollama
 
-DEFAULT_MODEL = "gemma3:4b"
+DEFAULT_MODEL = "gemma3:12b"
 
 
 def _format_chunk_context(search_results: List[Dict]) -> str:
@@ -100,20 +100,21 @@ IMPORTANT — Academic Discipline Context:
 The student is studying **{subject_name}**. You MUST interpret their question and all terminology within the context of {subject_name}. Ambiguous terms should be understood as they would be used in {subject_name}. For example, "transformer" means a neural network architecture in Computer Science, an electrical device in Physics, and a shape-shifting robot franchise in Art/Media Studies. Always tailor your answer to a {subject_name} student.
 """
 
-    prompt = f"""You are an academic assistant AI. Your task is to answer the user's question based *exclusively* on the provided context below. Do not use any external knowledge or prior training.
+    prompt = f"""You are a knowledgeable academic tutor helping a student study. Answer the student's question using the provided context as your primary source.
 {subject_section}
-Follow these rules strictly:
-1.  Base your entire answer on the provided context.
-2.  If the context does not contain the information needed to answer the question, you MUST state: "Based on the provided documents, I cannot answer this question." Do not try to infer or guess.
-3.  When possible, directly quote key phrases, definitions, or formulas from the context.
-4.  Use the entity relationships and topic summaries (if provided) to give a more connected, structured answer.
+Guidelines:
+1.  Ground your answer in the provided context. Refer to and quote relevant passages where helpful.
+2.  If the context is partially relevant, extract what you can and clearly indicate what is covered vs. what isn't.
+3.  Use the entity relationships and topic summaries (if provided) to give a more connected, structured answer.
+4.  Be thorough and helpful — explain concepts clearly as a tutor would. Use examples when appropriate.
+5.  Only say you cannot answer if the context is completely unrelated to the question.
 
 Provided Context:
 ---
 {chunk_ctx}
 ---
 {relationship_section}{community_section}
-Question: {query}
+Student's Question: {query}
 
 Answer:"""
 

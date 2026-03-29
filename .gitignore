@@ -1,14 +1,36 @@
-/.venv
-/.env
-/backend/backend
-/backend/uploads
-/backend/lance.db
-/__pycache__
-/website/.env
-/website/public/vlad.jpeg
-/plan.txt
-/agent_feedback.txt
-/website/uploads
-/backend/__pycache__
-/.claude
-/.vscode
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+.env
+
+# Node
+node_modules/
+
+# Database
+*.sqlite
+*.sqlite3
+
+# LanceDB vector store
+backend/lance_db/
+
+# Uploads
+backend/uploads/
+website/uploads/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE / tooling
+.vscode/
+.idea/
+.claude/
+
+# Project-specific
+backend/backend
+website/.env
+website/public/vlad.jpeg
+plan.txt
+agent_feedback.txt

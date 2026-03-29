@@ -798,21 +798,26 @@ app.post('/api/subjects/:id/chathistory', verifyToken, (req, res) => {
 // Proxy for optimized query
 app.post('/api/subjects/:id/query/optimized', verifyToken, async (req, res) => {
     const { id } = req.params;
-    const { query, enable_semantic_cache, enable_multi_hop } = req.body;
+    const { query, enable_semantic_cache, enable_multi_hop, photo_ids } = req.body;
 
     try {
+        const requestBody = {
+            text: query,
+            features: {
+                enable_semantic_cache: !!enable_semantic_cache,
+                enable_multi_hop: !!enable_multi_hop,
+            },
+        };
+        if (photo_ids && photo_ids.length > 0) {
+            requestBody.photo_ids = photo_ids;
+        }
+
         const pythonResponse = await fetch(`${BACKEND_URL}/api/subjects/${id}/query`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
             },
-            body: JSON.stringify({
-                text: query,
-                features: {
-                    enable_semantic_cache: !!enable_semantic_cache,
-                    enable_multi_hop: !!enable_multi_hop,
-                },
-            }),
+            body: JSON.stringify(requestBody),
         });
 
         if (!pythonResponse.ok) {
@@ -886,6 +891,22 @@ app.post('/api/subjects/:id/cache/evict', verifyToken, async (req, res) => {
         res.json(await pythonResponse.json());
     } catch (error) {
         res.status(500).json({ "error": "Failed to evict cache." });
+    }
+});
+
+// Serve graph visualization page
+app.get('/graph', (req, res) => {
+    res.sendFile(path.join(__dirname, 'public', 'graph.html'));
+});
+
+// Proxy: graph data for visualization
+app.get('/api/subjects/:id/graph', verifyToken, async (req, res) => {
+    try {
+        const pythonResponse = await fetch(`${BACKEND_URL}/api/subjects/${req.params.id}/graph`);
+        if (!pythonResponse.ok) throw new Error(`HTTP error! status: ${pythonResponse.status}`);
+        res.json(await pythonResponse.json());
+    } catch (error) {
+        res.json({ nodes: [], edges: [], communities: 0, stats: { concepts: 0, edges: 0, communities: 0, documents: 0, chunks: 0 } });
     }
 });
 

@@ -45,7 +45,9 @@ def _build_full_graph(chunks: List[Dict]) -> ig.Graph:
     concept_to_chunks: Dict[str, List[int]] = defaultdict(list)
 
     for idx, chunk in enumerate(chunks):
-        for concept in chunk.get("concepts") or []:
+        raw_concepts = chunk.get("concepts")
+        concepts = list(raw_concepts) if raw_concepts is not None and (not hasattr(raw_concepts, '__len__') or len(raw_concepts) > 0) else []
+        for concept in concepts:
             if concept not in concept_set:
                 concept_set[concept] = len(concept_set)
             concept_to_chunks[concept].append(idx)
@@ -113,7 +115,8 @@ def _gather_community_text(
 
     relevant_texts: List[str] = []
     for chunk in chunks:
-        chunk_concepts = set(chunk.get("concepts") or [])
+        raw_c = chunk.get("concepts")
+        chunk_concepts = set(raw_c) if raw_c is not None and (not hasattr(raw_c, '__len__') or len(raw_c) > 0) else set()
         if chunk_concepts & community_concepts:
             relevant_texts.append(chunk.get("text", "")[:500])
         if len(relevant_texts) >= 20:

@@ -1,3 +1,4 @@
+import base64
 import os
 import time
 from typing import AsyncGenerator, Dict, List, Optional
@@ -22,20 +23,39 @@ class QueryComplexity:
     SIMPLE = "SIMPLE"           # Direct factual lookup  ->  vector search only
     MODERATE = "MODERATE"       # Needs context expansion ->  vector + graph
     COMPLEX = "COMPLEX"         # Multi-hop / analytical  ->  vector + graph + community
+    IMAGE = "IMAGE"             # Image analysis          ->  vision model
     WEB_REQUIRED = "WEB_REQUIRED"  # No local data         ->  web fallback
 
 
-def classify_query(query: str) -> str:
+# Keywords that hint the user is asking about an image/photo
+_IMAGE_SIGNALS = [
+    "image", "picture", "photo", "screenshot", "diagram",
+    "what is this", "what does this show", "what do you see",
+    "describe this", "what's in the", "look at",
+    "this picture", "this image", "this photo", "this screenshot",
+    "uploaded image", "uploaded photo", "attached",
+]
+
+
+def classify_query(query: str, has_photos: bool = False) -> str:
     """
     Classifies a query's complexity to decide the retrieval strategy.
 
     Heuristics (intentionally lightweight — can be replaced with an LLM
     classifier later):
-      - Questions with comparison / analytical keywords  ->  COMPLEX
-      - Questions with relational / explanatory keywords ->  MODERATE
-      - Everything else                                  ->  SIMPLE
+      - Photos attached or image-related keywords        ->  IMAGE
+      - Questions with comparison / analytical keywords   ->  COMPLEX
+      - Questions with relational / explanatory keywords  ->  MODERATE
+      - Everything else                                   ->  SIMPLE
     """
     q = query.lower()
+
+    # Image detection: if photos are attached, or query explicitly asks about an image
+    if has_photos:
+        return QueryComplexity.IMAGE
+    for signal in _IMAGE_SIGNALS:
+        if signal in q:
+            return QueryComplexity.IMAGE
 
     complex_signals = [
         "compare", "contrast", "difference between", "relationship between",
@@ -139,7 +159,7 @@ def _vector_graph_community(
 # Think-aloud reasoning (lightweight LLM introspection)
 # ---------------------------------------------------------------------------
 
-THINKING_MODEL = "gemma2:2b"
+THINKING_MODEL = "gemma3:4b"
 
 
 def _think_aloud(query: str, chunks: List[Dict], subject_name: Optional[str] = None) -> str:
@@ -193,6 +213,64 @@ Think through:
 
 
 # ---------------------------------------------------------------------------
+# Vision analysis (image queries)
+# ---------------------------------------------------------------------------
+
+VISION_MODEL = "gemma3:4b"
+
+
+def _load_images_as_base64(photo_paths: List[str]) -> List[str]:
+    """Read image files from disk and return base64-encoded strings."""
+    images = []
+    for p in photo_paths:
+        if os.path.isfile(p):
+            with open(p, "rb") as f:
+                images.append(base64.b64encode(f.read()).decode("utf-8"))
+    return images
+
+
+def _analyse_images(
+    query: str,
+    photo_paths: List[str],
+    subject_name: Optional[str] = None,
+) -> str:
+    """
+    Use a vision-capable LLM to describe / answer questions about images.
+    Returns the full response text.
+    """
+    images_b64 = _load_images_as_base64(photo_paths)
+    if not images_b64:
+        return "I couldn't load the attached image(s). Please try uploading again."
+
+    subject_ctx = ""
+    if subject_name:
+        subject_ctx = (
+            f"\nThe student is studying **{subject_name}**. Interpret everything "
+            f"you see in the image within the academic context of {subject_name}."
+        )
+
+    prompt = (
+        f"You are an AI tutor helping a student with their studies.{subject_ctx}\n\n"
+        f"The student has uploaded an image and asks: \"{query}\"\n\n"
+        "Look at the image carefully and provide a detailed, helpful answer. "
+        "If the image contains text, diagrams, equations, or charts, describe and explain them. "
+        "If it's a photo, describe what you see and how it relates to the student's question."
+    )
+
+    try:
+        response = ollama.generate(
+            model=VISION_MODEL,
+            prompt=prompt,
+            images=images_b64,
+            stream=False,
+        )
+        return response.get("response", "I wasn't able to analyze the image.")
+    except Exception as e:
+        print(f"Vision analysis failed: {e}")
+        return f"Image analysis failed: {e}"
+
+
+# ---------------------------------------------------------------------------
 # Main entry point
 # ---------------------------------------------------------------------------
 
@@ -202,6 +280,7 @@ async def route_query(
     subject_name: Optional[str] = None,
     enable_cache: bool = False,
     enable_multi_hop: bool = False,
+    photo_paths: Optional[List[str]] = None,
 ) -> AsyncGenerator[str, None]:
     """
     End-to-end retrieval router.
@@ -218,6 +297,18 @@ async def route_query(
     if detect_prompt_injection(query):
         print(f"[{time.time()}] Router: prompt injection detected, rejecting query")
         yield "I'm sorry, I cannot process this request."
+        return
+
+    # --- Check if this is an image query (photo_paths provided or image keywords) ---
+    has_photos = bool(photo_paths)
+    early_complexity = classify_query(query, has_photos=has_photos)
+
+    if early_complexity == QueryComplexity.IMAGE and has_photos:
+        yield "STATUS: Image detected — analysing with vision model...\n"
+        print(f"[{time.time()}] Router: IMAGE query with {len(photo_paths)} photo(s)")
+        answer = _analyse_images(query, photo_paths, subject_name=subject_name)
+        yield "STATUS: Vision analysis complete.\n"
+        yield answer
         return
 
     # --- Semantic cache lookup ---
@@ -249,7 +340,7 @@ async def route_query(
     yield f"STATUS: Found {len(results)} candidate chunks from uploaded documents.\n"
 
     # --- Classify & dispatch ---
-    complexity = classify_query(query)
+    complexity = classify_query(query, has_photos=has_photos)
     if enable_multi_hop and complexity == QueryComplexity.SIMPLE:
         complexity = QueryComplexity.COMPLEX
     print(f"[{time.time()}] Router: query classified as {complexity} (multi_hop={enable_multi_hop})")
