@@ -519,24 +519,121 @@ async function uploadAllPending() {
 }
 
 // --- Crawl helper ---
+
+// MIME types we accept — everything else is rejected
+const ALLOWED_MIME_TYPES = {
+    'application/pdf':        'pdf',
+    'application/msword':     'doc',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+    'application/vnd.ms-powerpoint': 'ppt',
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx',
+    'text/plain':             'txt',
+    // Some servers return generic binary type for office docs
+    'application/octet-stream': null, // allowed only if filename has valid extension
+};
+
+const ALLOWED_EXTENSIONS_SET = new Set(['pdf', 'doc', 'docx', 'ppt', 'pptx', 'txt']);
+
+/**
+ * Extract a filename from the Content-Disposition header, if present.
+ */
+function getFilenameFromContentDisposition(header) {
+    if (!header) return null;
+    // Try filename*= (RFC 5987) first, then filename=
+    const utf8Match = header.match(/filename\*\s*=\s*(?:UTF-8''|utf-8'')([^;\s]+)/i);
+    if (utf8Match) return decodeURIComponent(utf8Match[1]);
+    const match = header.match(/filename\s*=\s*"?([^";\n]+)"?/i);
+    if (match) return match[1].trim();
+    return null;
+}
+
+/**
+ * Determine whether a file should be accepted based on its MIME type and filename.
+ * Returns { accepted: boolean, ext: string|null }
+ */
+function validateDocument(contentType, filename) {
+    const mime = (contentType || '').split(';')[0].trim().toLowerCase();
+    const ext = filename ? filename.split('.').pop().toLowerCase() : null;
+
+    // If MIME type is explicitly in our allow-list (and not octet-stream), accept it
+    if (mime in ALLOWED_MIME_TYPES && mime !== 'application/octet-stream') {
+        return { accepted: true, ext: ALLOWED_MIME_TYPES[mime] };
+    }
+
+    // For octet-stream or missing MIME, fall back to file extension check
+    if (ext && ALLOWED_EXTENSIONS_SET.has(ext)) {
+        return { accepted: true, ext };
+    }
+
+    // Reject everything else (HTML pages, images, scripts, ads, etc.)
+    return { accepted: false, ext: null };
+}
+
+/**
+ * Build a sensible filename for a downloaded document.
+ * Priority: Content-Disposition > URL path filename > link title
+ */
+function resolveFilename(contentDispositionName, urlFilename, linkTitle, ext) {
+    // 1. Content-Disposition name (most authoritative)
+    if (contentDispositionName && contentDispositionName !== 'download') {
+        return contentDispositionName;
+    }
+    // 2. URL-derived filename if it has a proper extension
+    if (urlFilename && urlFilename !== 'download' && /\.\w+$/.test(urlFilename)) {
+        return urlFilename;
+    }
+    // 3. Sanitised link title + extension
+    const safeName = (linkTitle || 'document').replace(/[^a-zA-Z0-9_\- ]/g, '').trim().substring(0, 100) || 'document';
+    return ext ? `${safeName}.${ext}` : safeName;
+}
+
 async function handleCrawledLinks(links, subjectId) {
     if (!links || links.length === 0) {
         appendBotMessage("No document links found on this page.");
         return;
     }
 
-    const statusEl = appendBotMessage(`Found ${links.length} files. Downloading...`);
+    const statusEl = appendBotMessage(`Found ${links.length} potential document links. Verifying and downloading...`);
     let successCount = 0;
     let errorCount = 0;
+    let skippedCount = 0;
 
     for (const link of links) {
         try {
-            statusEl.textContent = `Downloading: ${link.title}...`;
-            const response = await fetch(link.url);
+            statusEl.textContent = `Downloading: ${link.title || link.url}...`;
+            const response = await fetch(link.url, { credentials: 'include' });
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
+
+            const contentType = response.headers.get('Content-Type') || '';
+            const contentDisposition = response.headers.get('Content-Disposition');
+            const cdFilename = getFilenameFromContentDisposition(contentDisposition);
+
+            // Determine URL-based filename
+            let urlFilename = link.filename || null;
+            if (!urlFilename) {
+                try { urlFilename = decodeURIComponent(new URL(link.url).pathname.split('/').pop()); } catch (_) {}
+            }
+
+            // Validate that this is actually a document we want
+            const bestName = cdFilename || urlFilename || link.title;
+            const validation = validateDocument(contentType, bestName);
+
+            if (!validation.accepted) {
+                skippedCount++;
+                console.warn(`Skipped non-document: ${link.url} (type: ${contentType}, name: ${bestName})`);
+                continue;
+            }
+
             const blob = await response.blob();
-            const filename = new URL(link.url).pathname.split('/').pop();
-            const file = new File([blob], filename || "downloaded_file", { type: blob.type });
+
+            // Final filename
+            const filename = resolveFilename(cdFilename, urlFilename, link.title, validation.ext);
+
+            // Build a proper MIME type for the File object
+            const knownMime = Object.entries(ALLOWED_MIME_TYPES).find(([, v]) => v === validation.ext);
+            const fileMime = (knownMime && knownMime[0] !== 'application/octet-stream') ? knownMime[0] : blob.type;
+
+            const file = new File([blob], filename, { type: fileMime });
 
             statusEl.textContent = `Uploading: ${file.name}...`;
             await uploadFile(file, subjectId, selectedConversation.id);
@@ -547,7 +644,10 @@ async function handleCrawledLinks(links, subjectId) {
         }
     }
 
-    statusEl.textContent = `Done. Uploaded ${successCount} files${errorCount ? `, ${errorCount} failed` : ''}.`;
+    let msg = `Done. Uploaded ${successCount} document${successCount !== 1 ? 's' : ''}`;
+    if (skippedCount) msg += `, skipped ${skippedCount} non-document file${skippedCount !== 1 ? 's' : ''}`;
+    if (errorCount) msg += `, ${errorCount} failed`;
+    statusEl.textContent = msg + '.';
 }
 
 // --- Query ---

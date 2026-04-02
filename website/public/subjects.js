@@ -17,6 +17,43 @@ document.addEventListener('DOMContentLoaded', () => {
     const ICON_PEN = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M11.5 2.5a1.4 1.4 0 0 1 2 2L5 13l-3 1 1-3Z"/></svg>`;
     const ICON_PLUS = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>`;
 
+    // ──────────────────── Markdown rendering ────────────────────
+
+    // Configure marked with highlight.js for code blocks (Dracula theme)
+    marked.use(
+        markedHighlight.markedHighlight({
+            langPrefix: 'hljs language-',
+            highlight: function(code, lang) {
+                if (lang && hljs.getLanguage(lang)) {
+                    return hljs.highlight(code, { language: lang }).value;
+                }
+                return hljs.highlightAuto(code).value;
+            },
+        })
+    );
+    marked.setOptions({
+        breaks: true,
+        gfm: true,
+    });
+
+    /**
+     * Render a markdown string into safe HTML and apply syntax highlighting.
+     * Used for bot messages so headings, lists, code blocks, math, etc. display properly.
+     */
+    function renderMarkdown(text) {
+        return marked.parse(text);
+    }
+
+    /**
+     * Apply rendering to an element — sets innerHTML and highlights any code blocks.
+     */
+    function applyMarkdownToElement(el, text) {
+        el.innerHTML = renderMarkdown(text);
+        el.querySelectorAll('pre code').forEach(block => {
+            hljs.highlightElement(block);
+        });
+    }
+
     // ──────────────────── Utilities ────────────────────
     function scrollToBottom() {
         chatWindow.scrollTop = chatWindow.scrollHeight;
@@ -319,7 +356,11 @@ document.addEventListener('DOMContentLoaded', () => {
         data.forEach(message => {
             const el = document.createElement('div');
             el.classList.add('chat-message', `${message.sender}-message`);
-            el.textContent = message.message;
+            if (message.sender === 'bot') {
+                applyMarkdownToElement(el, message.message);
+            } else {
+                el.textContent = message.message;
+            }
             chatWindow.appendChild(el);
         });
         scrollToBottom();
@@ -676,11 +717,25 @@ document.addEventListener('DOMContentLoaded', () => {
             let botResponse = '';
             let hasThinkingSteps = false;
             let thinkingDone = false;
+            let renderTimer = null;
+
+            // Throttled markdown render — avoids re-parsing on every single chunk
+            function scheduleRender() {
+                if (renderTimer) return;
+                renderTimer = setTimeout(() => {
+                    renderTimer = null;
+                    applyMarkdownToElement(botTextSpan, botResponse);
+                    scrollToBottom();
+                }, 80);
+            }
 
             function finishBotMessage() {
+                if (renderTimer) { clearTimeout(renderTimer); renderTimer = null; }
                 if (hasThinkingSteps && !thinkingDone) { finishThinking(thinkingToggle); thinkingDone = true; }
                 if (!hasThinkingSteps) thinkingContainer.remove();
                 if (botResponse.trim()) {
+                    // Final render with full highlighting
+                    applyMarkdownToElement(botTextSpan, botResponse);
                     saveChatMessage(selectedSubjectId, selectedConversationId, botResponse, 'bot');
                     addFeedbackButtons(botMessage, selectedSubjectId, message, botResponse);
                 }
@@ -702,8 +757,7 @@ document.addEventListener('DOMContentLoaded', () => {
                             if (!thinkingDone && hasThinkingSteps) { finishThinking(thinkingToggle); thinkingDone = true; }
                             botMessage.style.display = '';
                             botResponse += data;
-                            botTextSpan.textContent = botResponse;
-                            scrollToBottom();
+                            scheduleRender();
                         }
                     }
                 }

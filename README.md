@@ -97,3 +97,9 @@ The website handles all user authentication and management.
 4.  Select the `canvas-crawler` directory from this project.
 
 The Lecturer extension icon should now appear in your browser's toolbar. You can click it to open the login interface.
+
+
+## 6. Clearing the data after a test run
+
+1. **Go to terminal** rm -rf backend/lance_db/* backend/uploads/* website/uploads/* && sqlite3 website/db.sqlite "DELETE FROM chat_history; DELETE FROM photos; DELETE FROM documents; DELETE FROM conversations;"
+2. **Clearing the node server** lsof -ti:3000 | xargs kill -9 2>/dev/null; sleep 1; echo "Port 3000 cleared"
