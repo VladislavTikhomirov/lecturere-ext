@@ -3,22 +3,31 @@
 # Periodic graph maintenance: community detection, LLM-based community
 # summarisation, and storage of summaries back into the knowledge graph.
 
-import json
+import asyncio
+import logging
 import os
 import time
-from typing import Dict, List, Optional
+from collections import defaultdict
+from itertools import combinations
+from typing import Dict, List
 
 import igraph as ig
 import lancedb
 import leidenalg
-import ollama
 from sentence_transformers import SentenceTransformer
 
-SUMMARY_MODEL = "gemma:2b"
-EMBEDDING_MODEL = "all-MiniLM-L6-v2"
+from core.llm import Purpose, get_provider
 
-_BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_LANCE_DB_DIR = os.path.join(_BACKEND_DIR, "lance_db")
+logger = logging.getLogger(__name__)
+
+from core.retrieval.isolation import subject_db_path
+
+EMBEDDING_MODEL = "all-MiniLM-L6-v2"
+OLLAMA_TIMEOUT_SECONDS = 60
+
+# Load the embedding model once at import time so we don't pay the model-load
+# cost on every maintenance run.
+_embedding_model: SentenceTransformer = SentenceTransformer(EMBEDDING_MODEL)
 
 
 # ---------------------------------------------------------------------------
@@ -27,8 +36,7 @@ _LANCE_DB_DIR = os.path.join(_BACKEND_DIR, "lance_db")
 
 def _load_chunks(subject_id: int) -> List[Dict]:
     """Load every chunk from the LanceDB table for a subject."""
-    db_path = os.path.join(_LANCE_DB_DIR, f"{subject_id}.db")
-    db = lancedb.connect(db_path)
+    db = lancedb.connect(subject_db_path(subject_id))
     table = db.open_table("documents")
     return table.to_pandas().to_dict("records")
 
@@ -37,35 +45,41 @@ def _build_full_graph(chunks: List[Dict]) -> ig.Graph:
     """
     Construct a concept-level graph across *all* chunks (not just a query
     window).  Nodes are unique concepts; edges connect concepts that co-occur
-    in at least one chunk, weighted by co-occurrence count.
+    in the same chunk, weighted by co-occurrence count.
+
+    Complexity is bounded by the sum of pairs *within each chunk*, not by the
+    cross-product of every concept against every other concept.
     """
-    from collections import defaultdict
-
     concept_set: Dict[str, int] = {}
-    concept_to_chunks: Dict[str, List[int]] = defaultdict(list)
+    edge_weights: Dict[tuple, int] = defaultdict(int)
 
-    for idx, chunk in enumerate(chunks):
+    for chunk in chunks:
         raw_concepts = chunk.get("concepts")
-        concepts = list(raw_concepts) if raw_concepts is not None and (not hasattr(raw_concepts, '__len__') or len(raw_concepts) > 0) else []
-        for concept in concepts:
-            if concept not in concept_set:
-                concept_set[concept] = len(concept_set)
-            concept_to_chunks[concept].append(idx)
+        if raw_concepts is None:
+            continue
+        try:
+            concept_list = list(raw_concepts)
+        except TypeError:
+            continue
+        # Deduplicate concepts within a chunk so a repeated concept doesn't
+        # inflate its own pair count.
+        unique = []
+        seen = set()
+        for c in concept_list:
+            if c in seen:
+                continue
+            seen.add(c)
+            unique.append(c)
+            if c not in concept_set:
+                concept_set[c] = len(concept_set)
+
+        for a, b in combinations(unique, 2):
+            ai, bi = concept_set[a], concept_set[b]
+            key = (ai, bi) if ai < bi else (bi, ai)
+            edge_weights[key] += 1
 
     G = ig.Graph(n=len(concept_set), directed=False)
     G.vs["name"] = list(concept_set.keys())
-
-    edge_weights: Dict[tuple, int] = defaultdict(int)
-    for concept, chunk_indices in concept_to_chunks.items():
-        ci = concept_set[concept]
-        for other_concept, oci in concept_set.items():
-            if ci >= oci:
-                continue
-            # Check if they share at least one chunk
-            other_chunks = set(concept_to_chunks[other_concept])
-            shared = set(chunk_indices) & other_chunks
-            if shared:
-                edge_weights[(ci, oci)] += len(shared)
 
     if edge_weights:
         edges = list(edge_weights.keys())
@@ -94,7 +108,7 @@ def detect_communities(graph: ig.Graph) -> List[List[int]]:
         weights="weight",
     )
     communities = [list(members) for members in partition]
-    print(f"[graph_maintenance] Detected {len(communities)} communities.")
+    logger.info("Detected %d communities.", len(communities))
     return communities
 
 
@@ -125,12 +139,11 @@ def _gather_community_text(
     return "\n\n".join(relevant_texts)
 
 
-def summarise_community(
-    community_text: str,
-    model: str = SUMMARY_MODEL,
-) -> str:
+def summarise_community(community_text: str) -> str:
     """
     Asks an LLM to produce a concise summary of a community's content.
+    Bounded by ``OLLAMA_TIMEOUT_SECONDS``. Provider is selected per
+    ``LLM_MODE``.
     """
     prompt = f"""Summarise the following collection of related text passages into
 a single concise paragraph (3-5 sentences) that captures the main topic, key
@@ -142,10 +155,10 @@ Text:
 Summary:"""
 
     try:
-        response = ollama.generate(model=model, prompt=prompt, stream=False)
-        return response["response"].strip()
+        provider = get_provider(Purpose.SUMMARY)
+        return provider.generate(prompt, timeout=OLLAMA_TIMEOUT_SECONDS).strip()
     except Exception as e:
-        print(f"[graph_maintenance] Summary generation failed: {e}")
+        logger.warning("Summary generation failed: %s", e)
         return ""
 
 
@@ -164,8 +177,7 @@ def _store_summaries(
     if not summaries:
         return
 
-    model = SentenceTransformer(EMBEDDING_MODEL)
-    embeddings = model.encode([s["summary"] for s in summaries])
+    embeddings = _embedding_model.encode([s["summary"] for s in summaries])
 
     data = []
     for emb, s in zip(embeddings, summaries):
@@ -181,9 +193,7 @@ def _store_summaries(
             }
         )
 
-    db_path = os.path.join(_LANCE_DB_DIR, f"{subject_id}.db")
-    os.makedirs(os.path.dirname(db_path), exist_ok=True)
-    db = lancedb.connect(db_path)
+    db = lancedb.connect(subject_db_path(subject_id))
     table_name = "documents"
 
     if table_name in db.table_names():
@@ -194,9 +204,8 @@ def _store_summaries(
     else:
         db.create_table(table_name, data=data)
 
-    print(
-        f"[graph_maintenance] Stored {len(data)} community summaries for "
-        f"subject {subject_id}."
+    logger.info(
+        "Stored %d community summaries for subject %s.", len(data), subject_id
     )
 
 
@@ -204,61 +213,47 @@ def _store_summaries(
 # 5. Main entry point — run the full maintenance cycle
 # ---------------------------------------------------------------------------
 
-def run_maintenance(subject_id: int) -> Dict:
-    """
-    Executes the full graph-maintenance cycle for a subject:
-
-    1. Load all chunks from the vector store.
-    2. Build a concept-level graph.
-    3. Run Leiden community detection.
-    4. Summarise each community via LLM.
-    5. Store the summaries back for broad-level retrieval.
-
-    Designed to be called periodically (e.g. via a cron job or after each
-    ingestion batch).
-
-    Returns:
-        A status dict with counts.
-    """
-    print(f"[graph_maintenance] Starting maintenance for subject {subject_id}...")
+def _run_maintenance_sync(subject_id: int) -> Dict:
+    logger.info("Starting maintenance for subject %s...", subject_id)
     start = time.time()
 
-    # 1. Load
     try:
         chunks = _load_chunks(subject_id)
     except Exception as e:
-        print(f"[graph_maintenance] Could not load chunks: {e}")
+        logger.warning("Could not load chunks: %s", e)
         return {"status": "error", "detail": str(e)}
 
     if not chunks:
         return {"status": "skipped", "reason": "no chunks"}
 
-    # 2. Build graph
     graph = _build_full_graph(chunks)
-    print(
-        f"[graph_maintenance] Graph: {graph.vcount()} concepts, "
-        f"{graph.ecount()} edges."
+    logger.info(
+        "Graph: %d concepts, %d edges.", graph.vcount(), graph.ecount()
     )
 
-    # 3. Community detection
     communities = detect_communities(graph)
 
-    # 4. Summarise
     summaries: List[Dict] = []
     for community in communities:
         if len(community) < 2:
-            continue  # skip singleton communities
-        text = _gather_community_text(community, graph, chunks)
-        if not text.strip():
             continue
-        summary = summarise_community(text)
-        if summary:
-            top_concepts = [graph.vs[i]["name"] for i in community[:10]]
-            summaries.append(
-                {"summary": summary, "top_concepts": top_concepts}
+        try:
+            text = _gather_community_text(community, graph, chunks)
+            if not text.strip():
+                continue
+            summary = summarise_community(text)
+            if summary:
+                top_concepts = [graph.vs[i]["name"] for i in community[:10]]
+                summaries.append(
+                    {"summary": summary, "top_concepts": top_concepts}
+                )
+        except Exception as e:
+            logger.warning(
+                "Skipping community of size %d due to error: %s",
+                len(community), e,
             )
+            continue
 
-    # 5. Store
     _store_summaries(summaries, subject_id)
 
     elapsed = round(time.time() - start, 2)
@@ -270,5 +265,21 @@ def run_maintenance(subject_id: int) -> Dict:
         "summaries_generated": len(summaries),
         "elapsed_seconds": elapsed,
     }
-    print(f"[graph_maintenance] Done: {result}")
+    logger.info("Maintenance done: %s", result)
     return result
+
+
+async def run_maintenance_async(subject_id: int) -> Dict:
+    """Run the full maintenance cycle without blocking the event loop."""
+    return await asyncio.to_thread(_run_maintenance_sync, subject_id)
+
+
+def run_maintenance(subject_id: int) -> Dict:
+    """
+    Executes the full graph-maintenance cycle for a subject.
+
+    Designed to be called periodically (e.g. via a cron job or after each
+    ingestion batch). Callers running inside an async event loop should use
+    :func:`run_maintenance_async` to keep the loop responsive.
+    """
+    return _run_maintenance_sync(subject_id)

@@ -9,18 +9,19 @@ import os
 from typing import AsyncGenerator, List, Dict
 
 import httpx
-import ollama
 from bs4 import BeautifulSoup
 from tavily import TavilyClient
 
+from core.llm import Purpose, get_provider
 from ingestion import process_file
 
+import logging
+
+logger = logging.getLogger(__name__)
 _BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _UPLOADS_DIR = os.path.join(_BACKEND_DIR, "uploads")
 
 # --- Configuration ---
-QUERY_EXPANSION_MODEL = 'gemma2:2b'
-SYNTHESIS_MODEL = 'llama3.1:8b'
 TAVILY_SEARCH_DEPTH = "advanced"
 
 # --- 1. Query Expansion using a Lightweight LLM ---
@@ -30,7 +31,7 @@ async def expand_query(query: str, subject_name: str = None) -> List[str]:
     Uses a lightweight LLM to expand a user's query into multiple related
     search queries, tailored to the student's academic discipline.
     """
-    print(f"Expanding query: '{query}' (subject: {subject_name}) using {QUERY_EXPANSION_MODEL}")
+    logger.info("Expanding query: '%s' (subject: %s)", query, subject_name)
 
     subject_instruction = ""
     if subject_name:
@@ -68,18 +69,14 @@ async def expand_query(query: str, subject_name: str = None) -> List[str]:
     """
 
     try:
-        response = ollama.generate(
-            model=QUERY_EXPANSION_MODEL,
-            prompt=prompt,
-            format='json',
-            stream=False
-        )
-        data = json.loads(response['response'])
+        provider = get_provider(Purpose.QUERY_EXPANSION)
+        raw = await provider.agenerate(prompt, json_mode=True)
+        data = json.loads(raw)
         expanded_queries = data.get("queries", [])
-        print(f"  -> Expanded into: {expanded_queries}")
+        logger.info("  -> Expanded into: %s", expanded_queries)
         return expanded_queries
     except Exception as e:
-        print(f"  -> Error during query expansion: {e}")
+        logger.warning("  -> Error during query expansion: %s", e)
         return [query]
 
 # --- 2. Parallel Web Search using Tavily ---
@@ -88,16 +85,16 @@ async def search_tavily(search_queries: List[str], api_key: str) -> List[Dict]:
     """
     Performs a parallel web search for a list of queries using the Tavily API.
     """
-    print(f"Performing parallel search for {len(search_queries)} queries...")
+    logger.info(f"Performing parallel search for {len(search_queries)} queries...")
     tavily = TavilyClient(api_key=api_key)
 
     async def perform_search(q):
         try:
-            print(f"  -> Searching for: '{q}'")
+            logger.info(f"  -> Searching for: '{q}'")
             response = tavily.search(query=q, search_depth=TAVILY_SEARCH_DEPTH)
             return response.get("results", [])
         except Exception as e:
-            print(f"  -> Error searching for '{q}': {e}")
+            logger.info(f"  -> Error searching for '{q}': {e}")
             return []
 
     tasks = [perform_search(q) for q in search_queries]
@@ -111,7 +108,7 @@ async def search_tavily(search_queries: List[str], api_key: str) -> List[Dict]:
                 all_results.append(result)
                 seen_urls.add(result['url'])
 
-    print(f"  -> Found {len(all_results)} unique results.")
+    logger.info(f"  -> Found {len(all_results)} unique results.")
     return all_results
 
 # --- 3. Content Extraction and Routing ---
@@ -121,7 +118,7 @@ async def fetch_and_parse(result: Dict, subject_id: int = None) -> Dict:
     Fetches content from a URL, routing to the PDF pipeline if necessary.
     """
     url = result['url']
-    print(f"Fetching and parsing: {url}")
+    logger.info(f"Fetching and parsing: {url}")
 
     if url.lower().endswith('.pdf'):
         download_path = os.path.join(_UPLOADS_DIR, os.path.basename(url))
@@ -133,7 +130,7 @@ async def fetch_and_parse(result: Dict, subject_id: int = None) -> Dict:
                     f.write(response.content)
 
             if subject_id is not None:
-                print(f"  -> Downloaded PDF, processing with ingestion pipeline...")
+                logger.info(f"  -> Downloaded PDF, processing with ingestion pipeline...")
                 process_file(download_path, subject_id)
                 return {
                     "source": url,
@@ -144,10 +141,10 @@ async def fetch_and_parse(result: Dict, subject_id: int = None) -> Dict:
                 from ingestion import process_document
                 doc = process_document(download_path, source_type='file')
                 content = doc.get('content', '') if doc else ''
-                print(f"  -> Extracted {len(content)} characters from PDF.")
+                logger.info(f"  -> Extracted {len(content)} characters from PDF.")
                 return {"source": url, "content": content}
         except Exception as e:
-            print(f"  -> Failed to process PDF {url}: {e}")
+            logger.info(f"  -> Failed to process PDF {url}: {e}")
             return {"source": url, "content": ""}
     else:
         try:
@@ -165,10 +162,10 @@ async def fetch_and_parse(result: Dict, subject_id: int = None) -> Dict:
             chunks = (phrase.strip() for line in lines for phrase in line.split("  "))
             text = '\n'.join(chunk for chunk in chunks if chunk)
 
-            print(f"  -> Extracted {len(text)} characters of text.")
+            logger.info(f"  -> Extracted {len(text)} characters of text.")
             return {"source": url, "content": text}
         except Exception as e:
-            print(f"  -> Failed to fetch or parse {url}: {e}")
+            logger.info(f"  -> Failed to fetch or parse {url}: {e}")
             return {"source": url, "content": ""}
 
 # --- 4. Final Synthesis using a Large LLM ---
@@ -177,7 +174,7 @@ async def synthesize_answer(query: str, contexts: List[Dict], subject_name: str 
     """
     Generates a final answer using a large LLM based on the retrieved web context.
     """
-    print(f"Synthesizing answer for '{query}' (subject: {subject_name}) using {SYNTHESIS_MODEL}...")
+    logger.info("Synthesizing answer for '%s' (subject: %s)", query, subject_name)
 
     context_parts = []
     for ctx in contexts:
@@ -218,15 +215,9 @@ async def synthesize_answer(query: str, contexts: List[Dict], subject_name: str 
     """
 
     try:
-        response_stream = ollama.generate(
-            model=SYNTHESIS_MODEL,
-            prompt=prompt,
-            stream=True
-        )
-
-        for chunk in response_stream:
-            yield chunk['response']
-
+        provider = get_provider(Purpose.SYNTHESIS)
+        async for chunk in provider.agenerate_stream(prompt):
+            yield chunk
     except Exception as e:
         yield f"\n\nAn error occurred during final synthesis: {e}"
 

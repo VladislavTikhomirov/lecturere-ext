@@ -97,7 +97,7 @@ async def seed_default_admin():
         if row["cnt"] == 0:
             admin_password = os.environ.get("DEFAULT_ADMIN_PASSWORD", "changeme")
             await register_user("admin", admin_password, [Role.ADMIN, Role.USER])
-            print("[security] Seeded default admin user (username: admin). Change the password!")
+            logger.info("[security] Seeded default admin user (username: admin). Change the password!")
     finally:
         await close_db_connection(db)
 

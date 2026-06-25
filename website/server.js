@@ -6,15 +6,42 @@ const nodemailer = require('nodemailer');
 const jwt = require('jsonwebtoken');
 const multer = require('multer');
 const fs = require('fs');
+const crypto = require('crypto');
 const fetch = (...args) => import('node-fetch').then(({default: f}) => f(...args));
 const FormData = require('form-data');
 const cookieParser = require('cookie-parser');
 const cors = require('cors');
+const rateLimit = require('express-rate-limit');
 require('dotenv').config();
+
+// Fail fast on missing required secrets
+if (!process.env.JWT_SECRET) {
+    throw new Error('JWT_SECRET environment variable is required');
+}
+if (!process.env.INTERNAL_API_TOKEN) {
+    throw new Error('INTERNAL_API_TOKEN environment variable is required');
+}
 
 const app = express();
 const port = 3000;
 const BACKEND_URL = process.env.BACKEND_URL || 'http://127.0.0.1:8000';
+const INTERNAL_API_TOKEN = process.env.INTERNAL_API_TOKEN;
+
+function generateVerificationCode() {
+    return crypto.randomBytes(3).toString('hex').toUpperCase();
+}
+
+function internalHeaders(extra = {}) {
+    return { 'X-Internal-Token': INTERNAL_API_TOKEN, ...extra };
+}
+
+const authLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 10,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'Too many requests, please try again later.' },
+});
 
 // Create uploads directory if it doesn't exist
 const uploadDir = 'uploads';
@@ -43,6 +70,39 @@ const photoUpload = multer({
         else cb(new Error('Only image files (JPEG, PNG, WEBP, GIF) are allowed'), false);
     }
 });
+
+// Document upload config — MIME filter + 25MB limit
+const ALLOWED_DOC_MIME = new Set([
+    'application/pdf',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document', // .docx
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation', // .pptx
+    'application/msword', // legacy .doc (often used by clients)
+    'application/vnd.ms-powerpoint', // legacy .ppt
+    'text/plain',
+]);
+const ALLOWED_DOC_EXT = /\.(pdf|docx|pptx|txt)$/i;
+const documentUpload = multer({
+    storage: storage,
+    limits: { fileSize: 25 * 1024 * 1024 },
+    fileFilter: function (req, file, cb) {
+        if (ALLOWED_DOC_MIME.has(file.mimetype) || ALLOWED_DOC_EXT.test(file.originalname)) {
+            cb(null, true);
+        } else {
+            cb(new Error('Only PDF, DOCX, PPTX, or TXT documents are allowed'), false);
+        }
+    }
+});
+
+function handleUploadErrors(uploader) {
+    return (req, res, next) => {
+        uploader(req, res, (err) => {
+            if (err) {
+                return res.status(400).json({ error: err.message || 'Upload rejected' });
+            }
+            next();
+        });
+    };
+}
 
 // IMPORTANT: For production, you should replace 'http://localhost:3000'
 // and 'null' (for the extension) with your specific frontend and extension origins.
@@ -140,11 +200,11 @@ app.get('/explore-features', (req, res) => {
 });
 
 // Handle registration
-app.post('/register', async (req, res) => {
+app.post('/register', authLimiter, async (req, res) => {
     const { firstname, lastname, email, password, marketing } = req.body;
     const salt = await bcrypt.genSalt(10);
     const hashedPassword = await bcrypt.hash(password, salt);
-    const verificationCode = Math.random().toString(36).substring(2, 8).toUpperCase();
+    const verificationCode = generateVerificationCode();
 
     const sql = `INSERT INTO users (firstname, lastname, email, password, marketing, verification_code) VALUES (?,?,?,?,?,?)`;
     const params = [firstname, lastname, email, hashedPassword, marketing ? 1 : 0, verificationCode];
@@ -215,30 +275,29 @@ app.post('/verify', (req, res) => {
     });
 });
 
-// Handle forgot password
-app.post('/forgot-password', async (req, res) => {
+// Handle forgot password — always responds generically to prevent email enumeration
+app.post('/forgot-password', authLimiter, async (req, res) => {
     const { email } = req.body;
-    const verificationCode = Math.random().toString(36).substring(2, 8).toUpperCase();
+    const verificationCode = generateVerificationCode();
     const sql = `UPDATE users SET verification_code = ? WHERE email = ?`;
-    
+    const genericResponse = { message: 'success' };
+
     db.run(sql, [verificationCode, email], async function(err) {
-        if (err || this.changes === 0) {
-            res.status(400).json({"error": "Email not found"});
-            return;
+        // Whether the email exists or not, respond identically.
+        if (!err && this.changes > 0) {
+            try {
+                await transporter.sendMail({
+                    from: `"Lecturer" <${process.env.EMAIL_USER}>`,
+                    to: email,
+                    subject: "Password Reset Code",
+                    text: `Your password reset code is: ${verificationCode}`,
+                    html: getEmailTemplate("Password Reset", verificationCode)
+                });
+            } catch (emailError) {
+                // Swallow — surfacing email failures would leak account existence.
+            }
         }
-        
-        try {
-            await transporter.sendMail({
-                from: `"Lecturer" <${process.env.EMAIL_USER}>`,
-                to: email,
-                subject: "Password Reset Code",
-                text: `Your password reset code is: ${verificationCode}`,
-                html: getEmailTemplate("Password Reset", verificationCode)
-            });
-            res.json({ "message": "success" });
-        } catch (emailError) {
-            res.status(500).json({"error": "Failed to send password reset email."});
-        }
+        res.json(genericResponse);
     });
 });
 
@@ -259,7 +318,7 @@ app.post('/reset-password', async (req, res) => {
 });
 
 // Handle login
-app.post('/login', (req, res) => {
+app.post('/login', authLimiter, (req, res) => {
     const { email, password } = req.body;
     const sql = `SELECT * FROM users WHERE email = ?`;
     
@@ -311,6 +370,23 @@ function verifyToken(req, res, next) {
     });
 }
 
+// Middleware: confirm the authenticated user owns the subject in :id
+function verifySubjectOwnership(req, res, next) {
+    const subjectId = req.params.id;
+    if (!subjectId) {
+        return res.status(400).json({ error: 'Missing subject id' });
+    }
+    db.get(
+        'SELECT id FROM subjects WHERE id = ? AND user_id = ?',
+        [subjectId, req.authData.id],
+        (err, row) => {
+            if (err) return res.status(500).json({ error: err.message });
+            if (!row) return res.status(404).json({ error: 'Subject not found' });
+            next();
+        }
+    );
+}
+
 // Get current user session
 app.get('/api/session', verifyToken, (req, res) => {
     // The verifyToken middleware has already validated the user.
@@ -355,7 +431,7 @@ app.post('/account/name', verifyToken, (req, res) => {
 // Handle email change
 app.post('/account/email', verifyToken, async (req, res) => {
     const { email } = req.body;
-    const verificationCode = Math.random().toString(36).substring(2, 8).toUpperCase();
+    const verificationCode = generateVerificationCode();
     const sql = `UPDATE users SET verification_code = ?, new_email = ? WHERE id = ?`;
     
     db.run(sql, [verificationCode, email, req.authData.id], async function(err) {
@@ -464,33 +540,30 @@ app.post('/api/subjects', verifyToken, (req, res) => {
 });
 
 // Delete a subject (cascades to conversations, documents, chat_history)
-app.delete('/api/subjects/:id', verifyToken, (req, res) => {
+app.delete('/api/subjects/:id', verifyToken, verifySubjectOwnership, (req, res) => {
     const subjectId = req.params.id;
-    // Verify ownership
-    db.get("SELECT id FROM subjects WHERE id = ? AND user_id = ?", [subjectId, req.authData.id], (err, row) => {
-        if (err) return res.status(500).json({ error: err.message });
-        if (!row) return res.status(404).json({ error: "Subject not found" });
-
-        // Delete in order: chat_history → documents → conversations → subject
-        db.serialize(() => {
-            db.run("DELETE FROM chat_history WHERE subject_id = ?", [subjectId]);
-            db.run("DELETE FROM photos WHERE subject_id = ?", [subjectId]);
-            db.run("DELETE FROM documents WHERE subject_id = ?", [subjectId]);
-            db.run("DELETE FROM conversations WHERE subject_id = ?", [subjectId]);
-            db.run("DELETE FROM subjects WHERE id = ?", [subjectId], async function(err) {
-                if (err) return res.status(500).json({ error: err.message });
-                // Clean up LanceDB data in Python backend
-                try {
-                    await fetch(`${BACKEND_URL}/api/subjects/${subjectId}`, { method: 'DELETE' });
-                } catch (e) { /* best-effort cleanup */ }
-                res.json({ message: "success" });
-            });
+    // Delete in order: chat_history → documents → conversations → subject
+    db.serialize(() => {
+        db.run("DELETE FROM chat_history WHERE subject_id = ?", [subjectId]);
+        db.run("DELETE FROM photos WHERE subject_id = ?", [subjectId]);
+        db.run("DELETE FROM documents WHERE subject_id = ?", [subjectId]);
+        db.run("DELETE FROM conversations WHERE subject_id = ?", [subjectId]);
+        db.run("DELETE FROM subjects WHERE id = ?", [subjectId], async function(err) {
+            if (err) return res.status(500).json({ error: err.message });
+            // Clean up LanceDB data in Python backend
+            try {
+                await fetch(`${BACKEND_URL}/api/v1/subjects/${subjectId}`, {
+                    method: 'DELETE',
+                    headers: internalHeaders(),
+                });
+            } catch (e) { /* best-effort cleanup */ }
+            res.json({ message: "success" });
         });
     });
 });
 
 // Rename a subject
-app.put('/api/subjects/:id', verifyToken, (req, res) => {
+app.put('/api/subjects/:id', verifyToken, verifySubjectOwnership, (req, res) => {
     const { name } = req.body;
     db.run("UPDATE subjects SET name = ? WHERE id = ? AND user_id = ?",
         [name, req.params.id, req.authData.id], function(err) {
@@ -503,7 +576,7 @@ app.put('/api/subjects/:id', verifyToken, (req, res) => {
 // --- Conversations ---
 
 // Get all conversations for a subject
-app.get('/api/subjects/:id/conversations', verifyToken, (req, res) => {
+app.get('/api/subjects/:id/conversations', verifyToken, verifySubjectOwnership, (req, res) => {
     const sql = "SELECT * FROM conversations WHERE subject_id = ? ORDER BY created_at DESC";
     db.all(sql, [req.params.id], (err, rows) => {
         if (err) return res.status(500).json({ error: err.message });
@@ -512,7 +585,7 @@ app.get('/api/subjects/:id/conversations', verifyToken, (req, res) => {
 });
 
 // Create a new conversation
-app.post('/api/subjects/:id/conversations', verifyToken, (req, res) => {
+app.post('/api/subjects/:id/conversations', verifyToken, verifySubjectOwnership, (req, res) => {
     const { name } = req.body;
     const sql = "INSERT INTO conversations (subject_id, name) VALUES (?, ?)";
     db.run(sql, [req.params.id, name || 'New Conversation'], function(err) {
@@ -522,7 +595,7 @@ app.post('/api/subjects/:id/conversations', verifyToken, (req, res) => {
 });
 
 // Rename a conversation
-app.put('/api/subjects/:id/conversations/:convId', verifyToken, (req, res) => {
+app.put('/api/subjects/:id/conversations/:convId', verifyToken, verifySubjectOwnership, (req, res) => {
     const { name } = req.body;
     db.run("UPDATE conversations SET name = ? WHERE id = ? AND subject_id = ?",
         [name, req.params.convId, req.params.id], function(err) {
@@ -533,7 +606,7 @@ app.put('/api/subjects/:id/conversations/:convId', verifyToken, (req, res) => {
 });
 
 // Delete a conversation (cascades chat + unlinks documents)
-app.delete('/api/subjects/:id/conversations/:convId', verifyToken, (req, res) => {
+app.delete('/api/subjects/:id/conversations/:convId', verifyToken, verifySubjectOwnership, (req, res) => {
     const convId = req.params.convId;
     db.serialize(() => {
         db.run("DELETE FROM chat_history WHERE conversation_id = ?", [convId]);
@@ -547,7 +620,7 @@ app.delete('/api/subjects/:id/conversations/:convId', verifyToken, (req, res) =>
 });
 
 // Get documents for a specific conversation
-app.get('/api/subjects/:id/conversations/:convId/documents', verifyToken, (req, res) => {
+app.get('/api/subjects/:id/conversations/:convId/documents', verifyToken, verifySubjectOwnership, (req, res) => {
     const sql = "SELECT * FROM documents WHERE conversation_id = ?";
     db.all(sql, [req.params.convId], (err, rows) => {
         if (err) return res.status(500).json({ error: err.message });
@@ -556,7 +629,7 @@ app.get('/api/subjects/:id/conversations/:convId/documents', verifyToken, (req, 
 });
 
 // Upload document to a conversation
-app.post('/api/subjects/:id/conversations/:convId/documents', verifyToken, upload.single('document'), (req, res) => {
+app.post('/api/subjects/:id/conversations/:convId/documents', verifyToken, verifySubjectOwnership, handleUploadErrors(documentUpload.single('document')), (req, res) => {
     const { file } = req;
     if (!file) return res.status(400).json({ error: "Please upload a file" });
 
@@ -570,8 +643,8 @@ app.post('/api/subjects/:id/conversations/:convId/documents', verifyToken, uploa
         try {
             const form = new FormData();
             form.append('file', fs.createReadStream(file.path), file.originalname);
-            const pythonResponse = await fetch(`${BACKEND_URL}/api/subjects/${req.params.id}/documents`, {
-                method: 'POST', body: form, headers: form.getHeaders(),
+            const pythonResponse = await fetch(`${BACKEND_URL}/api/v1/subjects/${req.params.id}/documents`, {
+                method: 'POST', body: form, headers: internalHeaders(form.getHeaders()),
             });
             if (!pythonResponse.ok) {
                 console.error(`Python ingestion failed: ${await pythonResponse.text()}`);
@@ -586,7 +659,7 @@ app.post('/api/subjects/:id/conversations/:convId/documents', verifyToken, uploa
 });
 
 // Get chat history for a conversation
-app.get('/api/subjects/:id/conversations/:convId/chathistory', verifyToken, (req, res) => {
+app.get('/api/subjects/:id/conversations/:convId/chathistory', verifyToken, verifySubjectOwnership, (req, res) => {
     const sql = "SELECT * FROM chat_history WHERE conversation_id = ? AND user_id = ? ORDER BY timestamp ASC";
     db.all(sql, [req.params.convId, req.authData.id], (err, rows) => {
         if (err) return res.status(500).json({ error: err.message });
@@ -595,7 +668,7 @@ app.get('/api/subjects/:id/conversations/:convId/chathistory', verifyToken, (req
 });
 
 // Save chat message to a conversation
-app.post('/api/subjects/:id/conversations/:convId/chathistory', verifyToken, (req, res) => {
+app.post('/api/subjects/:id/conversations/:convId/chathistory', verifyToken, verifySubjectOwnership, (req, res) => {
     const { message, sender } = req.body;
     const sql = "INSERT INTO chat_history (subject_id, conversation_id, user_id, message, sender) VALUES (?,?,?,?,?)";
     db.run(sql, [req.params.id, req.params.convId, req.authData.id, message, sender], function(err) {
@@ -607,7 +680,7 @@ app.post('/api/subjects/:id/conversations/:convId/chathistory', verifyToken, (re
 // --- Photos ---
 
 // Upload photo to a conversation
-app.post('/api/subjects/:id/conversations/:convId/photos', verifyToken, photoUpload.single('photo'), async (req, res) => {
+app.post('/api/subjects/:id/conversations/:convId/photos', verifyToken, verifySubjectOwnership, handleUploadErrors(photoUpload.single('photo')), async (req, res) => {
     const { file } = req;
     if (!file) return res.status(400).json({ error: "Please upload an image file" });
 
@@ -615,8 +688,8 @@ app.post('/api/subjects/:id/conversations/:convId/photos', verifyToken, photoUpl
         // Proxy to Python backend for processing
         const form = new FormData();
         form.append('file', fs.createReadStream(file.path), file.originalname);
-        const pythonResponse = await fetch(`${BACKEND_URL}/api/subjects/${req.params.id}/photos`, {
-            method: 'POST', body: form, headers: form.getHeaders(),
+        const pythonResponse = await fetch(`${BACKEND_URL}/api/v1/subjects/${req.params.id}/photos`, {
+            method: 'POST', body: form, headers: internalHeaders(form.getHeaders()),
         });
 
         if (!pythonResponse.ok) {
@@ -654,7 +727,7 @@ app.post('/api/subjects/:id/conversations/:convId/photos', verifyToken, photoUpl
 });
 
 // List photos for a conversation
-app.get('/api/subjects/:id/conversations/:convId/photos', verifyToken, (req, res) => {
+app.get('/api/subjects/:id/conversations/:convId/photos', verifyToken, verifySubjectOwnership, (req, res) => {
     const sql = "SELECT id, original_filename, thumbnail_path, uploaded_at FROM photos WHERE conversation_id = ? ORDER BY uploaded_at DESC";
     db.all(sql, [req.params.convId], (err, rows) => {
         if (err) return res.status(500).json({ error: err.message });
@@ -663,7 +736,7 @@ app.get('/api/subjects/:id/conversations/:convId/photos', verifyToken, (req, res
 });
 
 // Serve photo thumbnail
-app.get('/api/subjects/:id/photos/:photoId/thumbnail', verifyToken, (req, res) => {
+app.get('/api/subjects/:id/photos/:photoId/thumbnail', verifyToken, verifySubjectOwnership, (req, res) => {
     db.get("SELECT thumbnail_path FROM photos WHERE id = ? AND subject_id = ?", [req.params.photoId, req.params.id], (err, row) => {
         if (err) return res.status(500).json({ error: err.message });
         if (!row) return res.status(404).json({ error: "Photo not found" });
@@ -674,7 +747,7 @@ app.get('/api/subjects/:id/photos/:photoId/thumbnail', verifyToken, (req, res) =
 });
 
 // Serve full processed photo
-app.get('/api/subjects/:id/photos/:photoId/file', verifyToken, (req, res) => {
+app.get('/api/subjects/:id/photos/:photoId/file', verifyToken, verifySubjectOwnership, (req, res) => {
     db.get("SELECT processed_path, original_filename FROM photos WHERE id = ? AND subject_id = ?", [req.params.photoId, req.params.id], (err, row) => {
         if (err) return res.status(500).json({ error: err.message });
         if (!row) return res.status(404).json({ error: "Photo not found" });
@@ -685,7 +758,7 @@ app.get('/api/subjects/:id/photos/:photoId/file', verifyToken, (req, res) => {
 });
 
 // Get all documents for a specific subject
-app.get('/api/subjects/:id/documents', verifyToken, (req, res) => {
+app.get('/api/subjects/:id/documents', verifyToken, verifySubjectOwnership, (req, res) => {
     const sql = "SELECT * FROM documents WHERE subject_id = ?";
     db.all(sql, [req.params.id], (err, rows) => {
         if (err) {
@@ -700,7 +773,7 @@ app.get('/api/subjects/:id/documents', verifyToken, (req, res) => {
 });
 
 // Serve a document file
-app.get('/api/subjects/:id/documents/:docId/file', verifyToken, (req, res) => {
+app.get('/api/subjects/:id/documents/:docId/file', verifyToken, verifySubjectOwnership, (req, res) => {
     const sql = "SELECT file_name, file_path FROM documents WHERE id = ? AND subject_id = ?";
     db.get(sql, [req.params.docId, req.params.id], (err, row) => {
         if (err) return res.status(500).json({ error: err.message });
@@ -715,7 +788,7 @@ app.get('/api/subjects/:id/documents/:docId/file', verifyToken, (req, res) => {
 });
 
 // Upload a new document to a subject
-app.post('/api/subjects/:id/documents', verifyToken, upload.single('document'), (req, res) => {
+app.post('/api/subjects/:id/documents', verifyToken, verifySubjectOwnership, handleUploadErrors(documentUpload.single('document')), (req, res) => {
     const { file } = req;
     if (!file) {
         return res.status(400).json({"error": "Please upload a file"});
@@ -737,10 +810,10 @@ app.post('/api/subjects/:id/documents', verifyToken, upload.single('document'), 
             const form = new FormData();
             form.append('file', fs.createReadStream(file.path), file.originalname);
 
-            const pythonResponse = await fetch(`${BACKEND_URL}/api/subjects/${req.params.id}/documents`, {
+            const pythonResponse = await fetch(`${BACKEND_URL}/api/v1/subjects/${req.params.id}/documents`, {
                 method: 'POST',
                 body: form,
-                headers: form.getHeaders(),
+                headers: internalHeaders(form.getHeaders()),
             });
 
             if (!pythonResponse.ok) {
@@ -763,7 +836,7 @@ app.post('/api/subjects/:id/documents', verifyToken, upload.single('document'), 
 });
 
 // Get chat history for a subject
-app.get('/api/subjects/:id/chathistory', verifyToken, (req, res) => {
+app.get('/api/subjects/:id/chathistory', verifyToken, verifySubjectOwnership, (req, res) => {
     const sql = "SELECT * FROM chat_history WHERE subject_id = ? AND user_id = ? ORDER BY timestamp ASC";
     db.all(sql, [req.params.id, req.authData.id], (err, rows) => {
         if (err) {
@@ -778,7 +851,7 @@ app.get('/api/subjects/:id/chathistory', verifyToken, (req, res) => {
 });
 
 // Save a new chat message
-app.post('/api/subjects/:id/chathistory', verifyToken, (req, res) => {
+app.post('/api/subjects/:id/chathistory', verifyToken, verifySubjectOwnership, (req, res) => {
     const { message, sender } = req.body;
     const sql = `INSERT INTO chat_history (subject_id, user_id, message, sender) VALUES (?,?,?,?)`;
     const params = [req.params.id, req.authData.id, message, sender];
@@ -796,7 +869,7 @@ app.post('/api/subjects/:id/chathistory', verifyToken, (req, res) => {
 });
 
 // Proxy for optimized query
-app.post('/api/subjects/:id/query/optimized', verifyToken, async (req, res) => {
+app.post('/api/subjects/:id/query/optimized', verifyToken, verifySubjectOwnership, async (req, res) => {
     const { id } = req.params;
     const { query, enable_semantic_cache, enable_multi_hop, photo_ids } = req.body;
 
@@ -812,11 +885,9 @@ app.post('/api/subjects/:id/query/optimized', verifyToken, async (req, res) => {
             requestBody.photo_ids = photo_ids;
         }
 
-        const pythonResponse = await fetch(`${BACKEND_URL}/api/subjects/${id}/query`, {
+        const pythonResponse = await fetch(`${BACKEND_URL}/api/v1/subjects/${id}/query`, {
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-            },
+            headers: internalHeaders({ 'Content-Type': 'application/json' }),
             body: JSON.stringify(requestBody),
         });
 
@@ -834,12 +905,12 @@ app.post('/api/subjects/:id/query/optimized', verifyToken, async (req, res) => {
 });
 
 // Proxy for feedback submission
-app.post('/api/subjects/:id/feedback', verifyToken, async (req, res) => {
+app.post('/api/subjects/:id/feedback', verifyToken, verifySubjectOwnership, async (req, res) => {
     const { id } = req.params;
     try {
-        const pythonResponse = await fetch(`${BACKEND_URL}/api/subjects/${id}/feedback`, {
+        const pythonResponse = await fetch(`${BACKEND_URL}/api/v1/subjects/${id}/feedback`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: internalHeaders({ 'Content-Type': 'application/json' }),
             body: JSON.stringify(req.body),
         });
         if (!pythonResponse.ok) {
@@ -854,9 +925,9 @@ app.post('/api/subjects/:id/feedback', verifyToken, async (req, res) => {
 });
 
 // Admin proxy routes
-app.get('/api/subjects/:id/feedback', verifyToken, async (req, res) => {
+app.get('/api/subjects/:id/feedback', verifyToken, verifySubjectOwnership, async (req, res) => {
     try {
-        const pythonResponse = await fetch(`${BACKEND_URL}/api/subjects/${req.params.id}/feedback`);
+        const pythonResponse = await fetch(`${BACKEND_URL}/api/v1/subjects/${req.params.id}/feedback`, { headers: internalHeaders() });
         if (!pythonResponse.ok) throw new Error(`HTTP error! status: ${pythonResponse.status}`);
         res.json(await pythonResponse.json());
     } catch (error) {
@@ -864,9 +935,9 @@ app.get('/api/subjects/:id/feedback', verifyToken, async (req, res) => {
     }
 });
 
-app.post('/api/subjects/:id/maintenance', verifyToken, async (req, res) => {
+app.post('/api/subjects/:id/maintenance', verifyToken, verifySubjectOwnership, async (req, res) => {
     try {
-        const pythonResponse = await fetch(`${BACKEND_URL}/api/subjects/${req.params.id}/maintenance`, { method: 'POST' });
+        const pythonResponse = await fetch(`${BACKEND_URL}/api/v1/subjects/${req.params.id}/maintenance`, { method: 'POST', headers: internalHeaders() });
         if (!pythonResponse.ok) throw new Error(`HTTP error! status: ${pythonResponse.status}`);
         res.json(await pythonResponse.json());
     } catch (error) {
@@ -874,9 +945,9 @@ app.post('/api/subjects/:id/maintenance', verifyToken, async (req, res) => {
     }
 });
 
-app.delete('/api/subjects/:id/cache', verifyToken, async (req, res) => {
+app.delete('/api/subjects/:id/cache', verifyToken, verifySubjectOwnership, async (req, res) => {
     try {
-        const pythonResponse = await fetch(`${BACKEND_URL}/api/subjects/${req.params.id}/cache`, { method: 'DELETE' });
+        const pythonResponse = await fetch(`${BACKEND_URL}/api/v1/subjects/${req.params.id}/cache`, { method: 'DELETE', headers: internalHeaders() });
         if (!pythonResponse.ok) throw new Error(`HTTP error! status: ${pythonResponse.status}`);
         res.json(await pythonResponse.json());
     } catch (error) {
@@ -884,9 +955,9 @@ app.delete('/api/subjects/:id/cache', verifyToken, async (req, res) => {
     }
 });
 
-app.post('/api/subjects/:id/cache/evict', verifyToken, async (req, res) => {
+app.post('/api/subjects/:id/cache/evict', verifyToken, verifySubjectOwnership, async (req, res) => {
     try {
-        const pythonResponse = await fetch(`${BACKEND_URL}/api/subjects/${req.params.id}/cache/evict`, { method: 'POST' });
+        const pythonResponse = await fetch(`${BACKEND_URL}/api/v1/subjects/${req.params.id}/cache/evict`, { method: 'POST', headers: internalHeaders() });
         if (!pythonResponse.ok) throw new Error(`HTTP error! status: ${pythonResponse.status}`);
         res.json(await pythonResponse.json());
     } catch (error) {
@@ -900,9 +971,9 @@ app.get('/graph', (req, res) => {
 });
 
 // Proxy: graph data for visualization
-app.get('/api/subjects/:id/graph', verifyToken, async (req, res) => {
+app.get('/api/subjects/:id/graph', verifyToken, verifySubjectOwnership, async (req, res) => {
     try {
-        const pythonResponse = await fetch(`${BACKEND_URL}/api/subjects/${req.params.id}/graph`);
+        const pythonResponse = await fetch(`${BACKEND_URL}/api/v1/subjects/${req.params.id}/graph`, { headers: internalHeaders() });
         if (!pythonResponse.ok) throw new Error(`HTTP error! status: ${pythonResponse.status}`);
         res.json(await pythonResponse.json());
     } catch (error) {
@@ -914,22 +985,6 @@ app.get('/api/subjects/:id/graph', verifyToken, async (req, res) => {
 app.get('/admin', verifyToken, (req, res) => {
     res.sendFile(path.join(__dirname, 'public', 'admin.html'));
 });
-
-// Debug route to get all users
-app.get('/users', (req, res) => {
-    const sql = "select * from users";
-    db.all(sql, [], (err, rows) => {
-        if (err) {
-          res.status(400).json({"error":err.message});
-          return;
-        }
-        res.json({
-            "message":"success",
-            "data":rows
-        })
-      });
-});
-
 
 app.listen(port, () => {
   console.log(`Server listening at http://localhost:${port}`);

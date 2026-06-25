@@ -1,126 +1,93 @@
 import asyncio
 import json
+import logging
 from typing import Dict, List
 
-import ollama
+from core.llm import Purpose, get_provider
+
+logger = logging.getLogger(__name__)
 
 
-async def extract_graph_data_async(text_chunk: str, model: str = 'gemma:2b') -> Dict:
-    """
-    Extracts a title, key entities, and relationships from a single text chunk
-    using an LLM call. Runs the synchronous ollama call in a thread executor
-    so it can be awaited.
+_EXTRACTION_PROMPT = """\
+Analyze the following text chunk and extract structured information.
+Return the output as a JSON object with three keys:
+1. "title": A concise, descriptive title for this chunk.
+2. "concepts": A list of the key concepts or entities mentioned.
+3. "relationships": A list of objects, each with "source", "target",
+   "relationship_type" (e.g. "related_to", "part_of", "causes"),
+   and "confidence_score" (a float between 0 and 1).
 
-    Returns:
-        A dict with keys: "title", "concepts" (entities), and "relationships".
-        Each relationship has "source", "target", "relationship_type", and
-        "confidence_score".
-    """
-    prompt = f"""
-    Analyze the following text chunk and extract structured information.
-    Return the output as a JSON object with three keys:
-    1. "title": A concise, descriptive title for this chunk.
-    2. "concepts": A list of the key concepts or entities mentioned.
-    3. "relationships": A list of objects, each with "source", "target",
-       "relationship_type" (e.g. "related_to", "part_of", "causes"),
-       and "confidence_score" (a float between 0 and 1).
+Example:
+{{
+    "title": "The Discovery of Penicillin",
+    "concepts": ["Alexander Fleming", "Penicillium rubens", "antibiotics"],
+    "relationships": [
+        {{
+            "source": "Alexander Fleming",
+            "target": "Penicillium rubens",
+            "relationship_type": "discovered",
+            "confidence_score": 0.95
+        }}
+    ]
+}}
 
-    Example:
-    {{
-        "title": "The Discovery of Penicillin",
-        "concepts": ["Alexander Fleming", "Penicillium rubens", "antibiotics"],
-        "relationships": [
-            {{
-                "source": "Alexander Fleming",
-                "target": "Penicillium rubens",
-                "relationship_type": "discovered",
-                "confidence_score": 0.95
-            }}
-        ]
-    }}
+Text: "{chunk}"
 
-    Text: "{text_chunk}"
+JSON Output:
+"""
 
-    JSON Output:
-    """
 
-    def _call_ollama():
-        try:
-            response = ollama.generate(
-                model=model, prompt=prompt, format='json', stream=False
-            )
-            graph_data = json.loads(response['response'])
+def _empty() -> Dict:
+    return {"title": "Untitled", "concepts": [], "relationships": []}
 
-            if 'title' not in graph_data or 'concepts' not in graph_data:
-                return {"title": "Untitled", "concepts": [], "relationships": []}
 
-            # Ensure relationships key exists
-            if 'relationships' not in graph_data:
-                graph_data['relationships'] = []
+def _parse_response(raw: str) -> Dict:
+    try:
+        data = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        return _empty()
+    if "title" not in data or "concepts" not in data:
+        return _empty()
+    data.setdefault("relationships", [])
+    for rel in data["relationships"]:
+        rel.setdefault("confidence_score", 0.5)
+        rel.setdefault("relationship_type", "related_to")
+    return data
 
-            # Normalise each relationship
-            for rel in graph_data['relationships']:
-                rel.setdefault('confidence_score', 0.5)
-                rel.setdefault('relationship_type', 'related_to')
 
-            return graph_data
-        except Exception:
-            return {"title": "Untitled", "concepts": [], "relationships": []}
-
-    loop = asyncio.get_event_loop()
-    return await loop.run_in_executor(None, _call_ollama)
+async def extract_graph_data_async(text_chunk: str) -> Dict:
+    """Async entity extraction via the configured LLM provider."""
+    prompt = _EXTRACTION_PROMPT.format(chunk=text_chunk)
+    try:
+        provider = get_provider(Purpose.EXTRACTION)
+        raw = await provider.agenerate(prompt, json_mode=True)
+        return _parse_response(raw)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Entity extraction failed: %s", exc)
+        return _empty()
 
 
 async def extract_graph_data_batch(
     chunks: List[str],
-    model: str = 'gemma:2b',
     max_concurrency: int = 5,
 ) -> List[Dict]:
-    """
-    Extracts graph data from multiple text chunks concurrently using asyncio
-    batching with a semaphore to limit parallel LLM calls.
-
-    Args:
-        chunks: The list of text chunks to process.
-        model: The ollama model to use for extraction.
-        max_concurrency: Maximum number of concurrent LLM calls.
-
-    Returns:
-        A list of extracted graph-data dicts, one per chunk (order preserved).
-    """
+    """Concurrent extraction with bounded parallelism."""
     semaphore = asyncio.Semaphore(max_concurrency)
 
-    async def _extract_with_limit(chunk: str) -> Dict:
+    async def _one(chunk: str) -> Dict:
         async with semaphore:
-            return await extract_graph_data_async(chunk, model=model)
+            return await extract_graph_data_async(chunk)
 
-    tasks = [_extract_with_limit(chunk) for chunk in chunks]
-    return await asyncio.gather(*tasks)
+    return await asyncio.gather(*(_one(c) for c in chunks))
 
 
-def extract_graph_data(text_chunk: str, model: str = 'gemma:2b') -> Dict:
-    """
-    Synchronous wrapper kept for backward compatibility with the existing
-    ingestion pipeline.
-    """
-    prompt = f"""
-    Analyze the following text chunk and generate a concise, descriptive title and a list of the key concepts or entities.
-    Return the output as a JSON object with two keys: "title" and "concepts".
-    Example: {{ "title": "The Discovery of Penicillin", "concepts": ["Alexander Fleming", "Penicillium rubens", "antibiotics"] }}
-
-    Text: "{text_chunk}"
-
-    JSON Output:
-    """
-
+def extract_graph_data(text_chunk: str) -> Dict:
+    """Synchronous wrapper for legacy callers."""
+    prompt = _EXTRACTION_PROMPT.format(chunk=text_chunk)
     try:
-        response = ollama.generate(
-            model=model, prompt=prompt, format='json', stream=False
-        )
-        graph_data = json.loads(response['response'])
-
-        if 'title' not in graph_data or 'concepts' not in graph_data:
-            return {"title": "Untitled", "concepts": []}
-        return graph_data
-    except Exception:
-        return {"title": "Untitled", "concepts": []}
+        provider = get_provider(Purpose.EXTRACTION)
+        raw = provider.generate(prompt, json_mode=True)
+        return _parse_response(raw)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Entity extraction failed: %s", exc)
+        return _empty()

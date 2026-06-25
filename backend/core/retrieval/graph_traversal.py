@@ -6,11 +6,16 @@ import igraph as ig
 import leidenalg
 from sentence_transformers import CrossEncoder
 
+from infrastructure.persistent_graph import load_subject_graph
+
 
 # ---------------------------------------------------------------------------
 # Graph construction (query-time graph built from retrieved chunks)
 # ---------------------------------------------------------------------------
 
+import logging
+
+logger = logging.getLogger(__name__)
 def construct_igraph_from_chunks(chunks: List[Dict]) -> ig.Graph:
     """
     Builds an igraph Graph from a list of retrieved chunks using an inverted
@@ -49,11 +54,11 @@ def detect_communities(graph: ig.Graph) -> "leidenalg.VertexPartition":
     """
     Runs the Leiden algorithm on the graph and returns the partition.
     """
-    print(f"[{time.time()}] Running Leiden algorithm for community detection...")
+    logger.info(f"[{time.time()}] Running Leiden algorithm for community detection...")
     partition = leidenalg.find_partition(
         graph, leidenalg.ModularityVertexPartition, weights='weight'
     )
-    print(f"[{time.time()}] Found {len(partition)} communities.")
+    logger.info(f"[{time.time()}] Found {len(partition)} communities.")
     return partition
 
 
@@ -73,7 +78,7 @@ def select_community_chunks(
     for seed_index in seed_indices:
         seed_communities.add(partition.membership[seed_index])
 
-    print(f"[{time.time()}] Seed chunks belong to communities: {seed_communities}")
+    logger.info(f"[{time.time()}] Seed chunks belong to communities: {seed_communities}")
 
     final_chunk_indices: Set[int] = set()
     for community_id in seed_communities:
@@ -138,6 +143,65 @@ def expand_context_with_neighborhood(
 # ---------------------------------------------------------------------------
 # Dual-link expansion  (Phase 3 Req 2)
 # ---------------------------------------------------------------------------
+
+def expand_via_persistent_graph(
+    subject_id: int,
+    entity_ids: List[str],
+    candidate_chunks: List[Dict],
+    depth: int = 1,
+) -> List[Dict]:
+    """Expand context using the **persistent** subject graph.
+
+    From the entity-IDs touched by the top vector hits, walk the persistent
+    igraph for *subject_id* up to *depth* hops, then return any candidate
+    chunks whose ``graph_entity_ids`` intersect the expanded neighbourhood.
+
+    This is the local-tier (B4) bridge between vector retrieval and the
+    persistent knowledge graph.
+    """
+    if not entity_ids:
+        return []
+
+    subject_graph, _ = load_subject_graph(subject_id)
+    if subject_graph.vcount() == 0 or "entity_id" not in subject_graph.vs.attributes():
+        return []
+
+    eid_to_idx: Dict[str, int] = {}
+    for i in range(subject_graph.vcount()):
+        eid = subject_graph.vs[i]["entity_id"]
+        if eid:
+            eid_to_idx[eid] = i
+
+    seeds = [eid_to_idx[e] for e in entity_ids if e in eid_to_idx]
+    if not seeds:
+        return []
+
+    visited: Set[int] = set(seeds)
+    frontier = set(seeds)
+    for _ in range(depth):
+        next_frontier: Set[int] = set()
+        for node in frontier:
+            for nb in subject_graph.neighbors(node):
+                if nb not in visited:
+                    next_frontier.add(nb)
+        visited |= next_frontier
+        frontier = next_frontier
+        if not frontier:
+            break
+
+    target_entity_ids = {
+        subject_graph.vs[i]["entity_id"]
+        for i in visited
+        if subject_graph.vs[i]["entity_id"]
+    }
+
+    expanded: List[Dict] = []
+    for chunk in candidate_chunks:
+        chunk_eids = set(chunk.get("graph_entity_ids", []) or [])
+        if chunk_eids & target_entity_ids:
+            expanded.append(chunk)
+    return expanded
+
 
 def expand_via_graph_entity_ids(
     graph: ig.Graph,

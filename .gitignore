@@ -15,6 +15,9 @@ node_modules/
 # LanceDB vector store
 backend/lance_db/
 
+# Persistent per-subject graphs (B3)
+backend/graphs/
+
 # Uploads
 backend/uploads/
 website/uploads/

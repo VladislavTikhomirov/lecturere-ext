@@ -4,6 +4,7 @@
 # Parsing logic lives here; extraction and indexing are delegated to core/.
 
 import asyncio
+import logging
 import os
 from typing import Dict, List, Optional
 
@@ -12,6 +13,8 @@ import fitz  # PyMuPDF
 import docx
 from pptx import Presentation
 
+logger = logging.getLogger(__name__)
+
 # New modular pipeline components
 from core.extraction.chunking import chunk_text
 from core.extraction.entity_extractor import (
@@ -19,8 +22,11 @@ from core.extraction.entity_extractor import (
     extract_graph_data_batch,
 )
 from core.extraction.entity_resolver import resolve_entities_across_chunks
-from core.indexing.graph_builder import build_graph
 from core.indexing.vector_indexer import embed_and_store
+from infrastructure.persistent_graph import (
+    chunk_count as _chunk_count,
+    merge_chunks_into_graph,
+)
 
 
 # --- Unified Format Parsers ---
@@ -39,7 +45,7 @@ def _parse_pdf(file_path: str) -> Optional[Dict]:
             "content": content
         }
     except Exception as e:
-        print(f"Warning: Failed to parse PDF {file_path}. Error: {e}")
+        logger.info(f"Warning: Failed to parse PDF {file_path}. Error: {e}")
         return None
 
 def _parse_docx(file_path: str) -> Optional[Dict]:
@@ -53,7 +59,7 @@ def _parse_docx(file_path: str) -> Optional[Dict]:
             "content": content
         }
     except Exception as e:
-        print(f"Warning: Failed to parse DOCX {file_path}. Error: {e}")
+        logger.info(f"Warning: Failed to parse DOCX {file_path}. Error: {e}")
         return None
 
 def _parse_pptx(file_path: str) -> Optional[Dict]:
@@ -71,7 +77,7 @@ def _parse_pptx(file_path: str) -> Optional[Dict]:
             "content": content
         }
     except Exception as e:
-        print(f"Warning: Failed to parse PPTX {file_path}. Error: {e}")
+        logger.info(f"Warning: Failed to parse PPTX {file_path}. Error: {e}")
         return None
 
 def _parse_txt(file_path: str) -> Optional[Dict]:
@@ -85,7 +91,7 @@ def _parse_txt(file_path: str) -> Optional[Dict]:
             "content": content
         }
     except Exception as e:
-        print(f"Warning: Failed to parse TXT {file_path}. Error: {e}")
+        logger.info(f"Warning: Failed to parse TXT {file_path}. Error: {e}")
         return None
 
 
@@ -96,7 +102,7 @@ def process_document(input_data: str, source_type: str) -> Optional[Dict]:
     Central router to process a document, either from a file path or web text.
     """
     if source_type == 'web_text':
-        print("Processing raw web text.")
+        logger.info("Processing raw web text.")
         return {
             "source": "web_scrape",
             "type": "web",
@@ -105,7 +111,7 @@ def process_document(input_data: str, source_type: str) -> Optional[Dict]:
 
     if source_type == 'file':
         file_path = input_data
-        print(f"Processing file: {file_path}")
+        logger.info(f"Processing file: {file_path}")
         _, extension = os.path.splitext(file_path)
         extension = extension.lower()
 
@@ -120,10 +126,10 @@ def process_document(input_data: str, source_type: str) -> Optional[Dict]:
         if parser:
             return parser(file_path)
         else:
-            print(f"Warning: Unsupported file type '{extension}' for file {file_path}.")
+            logger.info(f"Warning: Unsupported file type '{extension}' for file {file_path}.")
             return None
 
-    print(f"Warning: Unknown source_type '{source_type}'.")
+    logger.info(f"Warning: Unknown source_type '{source_type}'.")
     return None
 
 
@@ -134,33 +140,38 @@ def process_file(file_path: str, subject_id: int) -> int:
     Synchronous orchestrator for processing a single file.
     Uses the legacy synchronous entity extraction path.
     """
-    print(f"--- Starting ingestion for {file_path} in subject {subject_id} ---")
+    logger.info(f"--- Starting ingestion for {file_path} in subject {subject_id} ---")
 
     document_data = process_document(file_path, source_type='file')
 
     if not document_data or not document_data.get('content', '').strip():
-        print(f"No content extracted from {file_path}. Aborting ingestion.")
+        logger.info(f"No content extracted from {file_path}. Aborting ingestion.")
         return 0
 
     chunks = chunk_text(document_data['content'])
 
     if not chunks:
-        print(f"No text chunks were generated from {file_path}.")
+        logger.info(f"No text chunks were generated from {file_path}.")
         return 0
-    print(f"Generated {len(chunks)} chunks.")
+    logger.info(f"Generated {len(chunks)} chunks.")
 
     # Extract entities (sync, one-by-one — legacy path)
-    print(f"Extracting graph data for {len(chunks)} chunks...")
+    logger.info(f"Extracting graph data for {len(chunks)} chunks...")
     all_graph_data = [extract_graph_data(chunk) for chunk in chunks]
 
     # Resolve duplicate entities across chunks
     all_graph_data, _ = resolve_entities_across_chunks(all_graph_data)
 
-    # Build knowledge graph and get entity ID map
-    graph, entity_id_map = build_graph(chunks, all_graph_data)
-    print(f"Built graph with {graph.vcount()} entities and {graph.ecount()} edges.")
+    # Merge into the *persistent* subject graph (B3) instead of rebuilding.
+    base = _chunk_count(subject_id)
+    graph, entity_id_map = merge_chunks_into_graph(
+        subject_id, all_graph_data, chunk_index_base=base
+    )
+    logger.info(
+        "Persistent graph now: %d entities, %d edges.",
+        graph.vcount(), graph.ecount(),
+    )
 
-    # Embed and store with dual-link metadata
     embed_and_store(
         chunks,
         all_graph_data,
@@ -169,7 +180,7 @@ def process_file(file_path: str, subject_id: int) -> int:
         entity_id_map=entity_id_map,
     )
 
-    print(f"--- Finished ingestion for {file_path} ---")
+    logger.info(f"--- Finished ingestion for {file_path} ---")
     return len(chunks)
 
 
@@ -178,33 +189,38 @@ async def process_file_async(file_path: str, subject_id: int) -> int:
     Async orchestrator that uses batched, concurrent LLM calls for entity
     extraction.  Preferred path for new code.
     """
-    print(f"--- Starting async ingestion for {file_path} in subject {subject_id} ---")
+    logger.info(f"--- Starting async ingestion for {file_path} in subject {subject_id} ---")
 
     document_data = process_document(file_path, source_type='file')
 
     if not document_data or not document_data.get('content', '').strip():
-        print(f"No content extracted from {file_path}. Aborting ingestion.")
+        logger.info(f"No content extracted from {file_path}. Aborting ingestion.")
         return 0
 
     chunks = chunk_text(document_data['content'])
 
     if not chunks:
-        print(f"No text chunks were generated from {file_path}.")
+        logger.info(f"No text chunks were generated from {file_path}.")
         return 0
-    print(f"Generated {len(chunks)} chunks.")
+    logger.info(f"Generated {len(chunks)} chunks.")
 
     # Extract entities concurrently via async batching
-    print(f"Extracting graph data (async) for {len(chunks)} chunks...")
+    logger.info(f"Extracting graph data (async) for {len(chunks)} chunks...")
     all_graph_data = await extract_graph_data_batch(chunks)
 
     # Resolve duplicate entities across chunks
     all_graph_data, _ = resolve_entities_across_chunks(all_graph_data)
 
-    # Build knowledge graph and get entity ID map
-    graph, entity_id_map = build_graph(chunks, all_graph_data)
-    print(f"Built graph with {graph.vcount()} entities and {graph.ecount()} edges.")
+    # Merge into the *persistent* subject graph (B3).
+    base = _chunk_count(subject_id)
+    graph, entity_id_map = merge_chunks_into_graph(
+        subject_id, all_graph_data, chunk_index_base=base
+    )
+    logger.info(
+        "Persistent graph now: %d entities, %d edges.",
+        graph.vcount(), graph.ecount(),
+    )
 
-    # Embed and store with dual-link metadata
     embed_and_store(
         chunks,
         all_graph_data,
@@ -213,5 +229,5 @@ async def process_file_async(file_path: str, subject_id: int) -> int:
         entity_id_map=entity_id_map,
     )
 
-    print(f"--- Finished async ingestion for {file_path} ---")
+    logger.info(f"--- Finished async ingestion for {file_path} ---")
     return len(chunks)

@@ -1,18 +1,31 @@
+import asyncio
 import base64
+import logging
 import os
 import time
 from typing import AsyncGenerator, Dict, List, Optional
 
-import ollama
-
+from core.llm import Purpose, get_provider
+from core.retrieval import classifier as query_classifier
 from core.retrieval import vector_search, graph_traversal
 from core.retrieval.web_fallback import run_fallback_pipeline
 from infrastructure.cache_manager import CacheManager
+from infrastructure.feedback_loop import (
+    get_correction_pairs,
+    get_low_quality_chunks,
+)
+from infrastructure.persistent_graph import load_subject_graph
 from infrastructure.validation import (
     detect_prompt_injection,
     filter_toxicity,
     validate_response,
 )
+
+logger = logging.getLogger(__name__)
+
+# Bounds for blocking LLM calls so a hung model doesn't wedge the pipeline.
+OLLAMA_TIMEOUT_SECONDS = 60
+PIPELINE_TIMEOUT_SECONDS = 180
 
 
 # ---------------------------------------------------------------------------
@@ -38,129 +51,136 @@ _IMAGE_SIGNALS = [
 
 
 def classify_query(query: str, has_photos: bool = False) -> str:
-    """
-    Classifies a query's complexity to decide the retrieval strategy.
-
-    Heuristics (intentionally lightweight — can be replaced with an LLM
-    classifier later):
-      - Photos attached or image-related keywords        ->  IMAGE
-      - Questions with comparison / analytical keywords   ->  COMPLEX
-      - Questions with relational / explanatory keywords  ->  MODERATE
-      - Everything else                                   ->  SIMPLE
-    """
-    q = query.lower()
-
-    # Image detection: if photos are attached, or query explicitly asks about an image
+    """Classify a query's complexity. Delegates to :mod:`core.retrieval.classifier`."""
+    # Image detection bypasses the semantic classifier — explicit signal wins.
     if has_photos:
         return QueryComplexity.IMAGE
+    q_lower = query.lower()
     for signal in _IMAGE_SIGNALS:
-        if signal in q:
+        if signal in q_lower:
             return QueryComplexity.IMAGE
-
-    complex_signals = [
-        "compare", "contrast", "difference between", "relationship between",
-        "how does", "how do", "why does", "why do", "analyze", "evaluate",
-        "implications", "trade-off", "pros and cons", "advantages and disadvantages",
-    ]
-    moderate_signals = [
-        "explain", "describe", "what is the role", "how is", "related to",
-        "in the context of", "overview of", "summarize", "elaborate",
-    ]
-
-    for signal in complex_signals:
-        if signal in q:
-            return QueryComplexity.COMPLEX
-
-    for signal in moderate_signals:
-        if signal in q:
-            return QueryComplexity.MODERATE
-
-    return QueryComplexity.SIMPLE
+    return query_classifier.classify(query)
 
 
 # ---------------------------------------------------------------------------
 # Retrieval strategies
 # ---------------------------------------------------------------------------
 
+# Cached embedder for ranking correction pairs (B6).
+_FEEDBACK_EMBEDDER = None
+
+
+def _rank_correction_pairs(
+    query: str, pairs: List[Dict], top_k: int = 3
+) -> List[Dict]:
+    """Return the *top_k* correction pairs most semantically similar to *query*.
+
+    On embedding-model failure (offline tests, missing model) we return the
+    first ``top_k`` entries as a safe fallback.
+    """
+    global _FEEDBACK_EMBEDDER
+    if not pairs:
+        return []
+    try:
+        if _FEEDBACK_EMBEDDER is None:
+            from sentence_transformers import SentenceTransformer
+
+            _FEEDBACK_EMBEDDER = SentenceTransformer("all-MiniLM-L6-v2")
+        import numpy as np
+
+        texts = [p.get("query_text", "") for p in pairs]
+        embeddings = _FEEDBACK_EMBEDDER.encode(
+            [query] + texts, normalize_embeddings=True
+        )
+        q_emb = embeddings[0]
+        sims = embeddings[1:] @ q_emb
+        order = np.argsort(-sims)[:top_k]
+        return [pairs[int(i)] for i in order]
+    except Exception as e:
+        logger.warning("Could not rank correction pairs: %s", e)
+        return pairs[:top_k]
+
+
+def _is_community_summary(chunk: Dict) -> bool:
+    return chunk.get("source") == "__community_summary__"
+
+
+def _split_summaries(results: List[Dict]) -> tuple:
+    """Partition results into (regular chunks, community summary chunks)."""
+    regular: List[Dict] = []
+    summaries: List[Dict] = []
+    for r in results:
+        (summaries if _is_community_summary(r) else regular).append(r)
+    return regular, summaries
+
+
 def _vector_only(query: str, results: List[Dict], top_k: int = 5) -> List[Dict]:
     """SIMPLE strategy: return the top-k vector-search hits directly."""
-    return results[:top_k]
+    regular, _ = _split_summaries(results)
+    return regular[:top_k]
 
 
 def _vector_plus_graph(
     query: str,
     results: List[Dict],
+    subject_id: int,
     top_k: int = 10,
 ) -> List[Dict]:
-    """
-    MODERATE strategy: vector search + graph neighbourhood expansion.
+    """Local tier (B4): vector hits + entity-id bridge into the **persistent** graph."""
+    regular, _ = _split_summaries(results)
 
-    Takes the top vector hits, extracts their ``graph_entity_ids``, and
-    expands context through the chunk graph.
-    """
-    graph = graph_traversal.construct_igraph_from_chunks(results)
-
-    if graph.ecount() == 0:
-        return results[:top_k]
-
-    # Dual-link bridge: vector hits -> entity IDs -> graph expansion
-    entity_ids = vector_search.extract_entity_ids(results[:5])
-    expanded = graph_traversal.expand_via_graph_entity_ids(
-        graph, entity_ids, results, depth=1
+    entity_ids = vector_search.extract_entity_ids(regular[:5])
+    expanded = graph_traversal.expand_via_persistent_graph(
+        subject_id, entity_ids, regular, depth=1
     )
 
-    # Merge with top vector hits, deduplicate by text
     seen_texts = set()
     merged: List[Dict] = []
-    for chunk in results[:5] + expanded:
+    for chunk in regular[:5] + expanded:
         text = chunk.get("text", "")
         if text not in seen_texts:
             seen_texts.add(text)
             merged.append(chunk)
-
     return merged[:top_k]
 
 
 def _vector_graph_community(
     query: str,
     results: List[Dict],
-) -> List[Dict]:
+    subject_id: int,
+) -> tuple:
+    """Global tier (B4): persistent graph expansion + community summary surfacing.
+
+    Returns ``(context_chunks, community_summary_strings)`` — summaries are
+    handed to generation as a dedicated high-level context block.
     """
-    COMPLEX strategy: vector search + full graph community detection
-    (Leiden algorithm) + dual-link expansion.
-    """
-    graph = graph_traversal.construct_igraph_from_chunks(results)
+    regular, summary_chunks = _split_summaries(results)
 
-    if graph.ecount() == 0:
-        return results[:5]
-
-    partition = graph_traversal.detect_communities(graph)
-    community_chunks = graph_traversal.select_community_chunks(results, partition)
-
-    # Additionally expand via dual-link entity IDs
-    entity_ids = vector_search.extract_entity_ids(results[:5])
-    expanded = graph_traversal.expand_via_graph_entity_ids(
-        graph, entity_ids, results, depth=1
+    entity_ids = vector_search.extract_entity_ids(regular[:5])
+    expanded = graph_traversal.expand_via_persistent_graph(
+        subject_id, entity_ids, regular, depth=2
     )
 
-    # Merge community chunks with entity-expanded chunks
     seen_texts = set()
     merged: List[Dict] = []
-    for chunk in community_chunks + expanded:
+    for chunk in regular[:5] + expanded:
         text = chunk.get("text", "")
         if text not in seen_texts:
             seen_texts.add(text)
             merged.append(chunk)
 
-    return merged
+    summary_texts = []
+    for s in summary_chunks[:5]:
+        text = s.get("text", "").strip()
+        if text:
+            summary_texts.append(text)
+
+    return merged, summary_texts
 
 
 # ---------------------------------------------------------------------------
 # Think-aloud reasoning (lightweight LLM introspection)
 # ---------------------------------------------------------------------------
-
-THINKING_MODEL = "gemma3:4b"
-
 
 def _think_aloud(query: str, chunks: List[Dict], subject_name: Optional[str] = None) -> str:
     """
@@ -201,23 +221,16 @@ Think through:
 - Any gaps in the context"""
 
     try:
-        response = ollama.generate(
-            model=THINKING_MODEL,
-            prompt=prompt,
-            stream=False,
-        )
-        return response.get("response", "")
+        provider = get_provider(Purpose.THINKING)
+        return provider.generate(prompt, timeout=OLLAMA_TIMEOUT_SECONDS)
     except Exception as e:
-        print(f"Think-aloud failed (non-fatal): {e}")
+        logger.warning("Think-aloud failed (non-fatal): %s", e)
         return ""
 
 
 # ---------------------------------------------------------------------------
 # Vision analysis (image queries)
 # ---------------------------------------------------------------------------
-
-VISION_MODEL = "gemma3:4b"
-
 
 def _load_images_as_base64(photo_paths: List[str]) -> List[str]:
     """Read image files from disk and return base64-encoded strings."""
@@ -258,15 +271,13 @@ def _analyse_images(
     )
 
     try:
-        response = ollama.generate(
-            model=VISION_MODEL,
-            prompt=prompt,
-            images=images_b64,
-            stream=False,
+        provider = get_provider(Purpose.VISION)
+        result = provider.generate(
+            prompt, images=images_b64, timeout=OLLAMA_TIMEOUT_SECONDS
         )
-        return response.get("response", "I wasn't able to analyze the image.")
+        return result or "I wasn't able to analyze the image."
     except Exception as e:
-        print(f"Vision analysis failed: {e}")
+        logger.warning("Vision analysis failed: %s", e)
         return f"Image analysis failed: {e}"
 
 
@@ -274,39 +285,34 @@ def _analyse_images(
 # Main entry point
 # ---------------------------------------------------------------------------
 
-async def route_query(
+async def _route_query_inner(
     query: str,
     subject_id: int,
-    subject_name: Optional[str] = None,
-    enable_cache: bool = False,
-    enable_multi_hop: bool = False,
-    photo_paths: Optional[List[str]] = None,
+    subject_name: Optional[str],
+    enable_cache: bool,
+    enable_multi_hop: bool,
+    photo_paths: Optional[List[str]],
 ) -> AsyncGenerator[str, None]:
-    """
-    End-to-end retrieval router.
-
-    1. Attempt vector search against the local store.
-    2. Classify the query's complexity.
-    3. Dispatch to the appropriate retrieval strategy.
-    4. If no local data exists, fall back to web search.
-    5. Stream the LLM-generated answer.
-    """
-    print(f"[{time.time()}] Router: starting query processing for subject {subject_id}...")
+    logger.info("Router: starting query processing for subject %s", subject_id)
 
     # --- Prompt injection check ---
     if detect_prompt_injection(query):
-        print(f"[{time.time()}] Router: prompt injection detected, rejecting query")
+        logger.info("Router: prompt injection detected, rejecting query")
         yield "I'm sorry, I cannot process this request."
         return
 
-    # --- Check if this is an image query (photo_paths provided or image keywords) ---
+    # --- Classify once and reuse downstream ---
     has_photos = bool(photo_paths)
-    early_complexity = classify_query(query, has_photos=has_photos)
+    complexity = classify_query(query, has_photos=has_photos)
+    if enable_multi_hop and complexity == QueryComplexity.SIMPLE:
+        complexity = QueryComplexity.COMPLEX
 
-    if early_complexity == QueryComplexity.IMAGE and has_photos:
+    if complexity == QueryComplexity.IMAGE and has_photos:
         yield "STATUS: Image detected — analysing with vision model...\n"
-        print(f"[{time.time()}] Router: IMAGE query with {len(photo_paths)} photo(s)")
-        answer = _analyse_images(query, photo_paths, subject_name=subject_name)
+        logger.info("Router: IMAGE query with %d photo(s)", len(photo_paths))
+        answer = await asyncio.to_thread(
+            _analyse_images, query, photo_paths, subject_name
+        )
         yield "STATUS: Vision analysis complete.\n"
         yield answer
         return
@@ -317,34 +323,57 @@ async def route_query(
     if cache is not None:
         cached = cache.lookup(query)
         if cached is not None:
-            print(f"[{time.time()}] Router: serving from cache")
+            logger.info("Router: serving from cache")
             yield "STATUS: Found cached answer, serving instantly.\n"
             yield cached
             return
 
+    # --- Feedback-loop signals (B6) ---
+    low_quality_sources: List[str] = []
+    try:
+        flagged = await get_low_quality_chunks(subject_id)
+        low_quality_sources = [
+            row["chunk_source"] for row in flagged if row.get("chunk_source")
+        ]
+        if low_quality_sources:
+            logger.info(
+                "Router: demoting %d low-quality source(s) flagged by feedback",
+                len(low_quality_sources),
+            )
+    except Exception as e:
+        logger.warning("Feedback low-quality lookup failed: %s", e)
+
     # --- Vector search ---
     yield "STATUS: Searching knowledge base for relevant documents...\n"
     try:
-        results = vector_search.search(query, subject_id)
+        def _run_search():
+            return vector_search.search(
+                query, subject_id, low_quality_sources=low_quality_sources
+            )
+        results = await asyncio.to_thread(_run_search)
         if not results:
             raise ValueError("empty results")
     except (ValueError, FileNotFoundError) as e:
-        if "was not found" in str(e) or isinstance(e, FileNotFoundError) or "empty results" in str(e):
-            print(f"[{time.time()}] Router: no local data, falling back to web.")
+        if (
+            "was not found" in str(e)
+            or isinstance(e, FileNotFoundError)
+            or "empty results" in str(e)
+        ):
+            logger.info("Router: no local data, falling back to web.")
             tavily_api_key = os.environ.get("TAVILY_API_KEY", "")
-            async for chunk in run_fallback_pipeline(query, tavily_api_key, subject_id=subject_id, subject_name=subject_name):
+            async for chunk in run_fallback_pipeline(
+                query, tavily_api_key, subject_id=subject_id, subject_name=subject_name
+            ):
                 yield chunk
             return
         raise
 
     yield f"STATUS: Found {len(results)} candidate chunks from uploaded documents.\n"
 
-    # --- Classify & dispatch ---
-    complexity = classify_query(query, has_photos=has_photos)
-    if enable_multi_hop and complexity == QueryComplexity.SIMPLE:
-        complexity = QueryComplexity.COMPLEX
-    print(f"[{time.time()}] Router: query classified as {complexity} (multi_hop={enable_multi_hop})")
-
+    logger.info(
+        "Router: query classified as %s (multi_hop=%s)",
+        complexity, enable_multi_hop,
+    )
     strategy_desc = {
         QueryComplexity.SIMPLE: "Direct lookup — using top vector search results.",
         QueryComplexity.MODERATE: "Moderate complexity — expanding context via knowledge graph neighbours.",
@@ -352,19 +381,37 @@ async def route_query(
     }
     yield f"STATUS: Query classified as {complexity}. {strategy_desc.get(complexity, '')}\n"
 
-    if complexity == QueryComplexity.SIMPLE:
-        final_chunks = _vector_only(query, results)
-    elif complexity == QueryComplexity.MODERATE:
-        final_chunks = _vector_plus_graph(query, results)
-    else:  # COMPLEX
-        final_chunks = _vector_graph_community(query, results)
+    # --- Strategy dispatch with graceful degradation ---
+    community_summaries: List[str] = []
+    try:
+        if complexity == QueryComplexity.SIMPLE:
+            final_chunks = _vector_only(query, results)
+        elif complexity == QueryComplexity.MODERATE:
+            final_chunks = _vector_plus_graph(query, results, subject_id)
+        else:  # COMPLEX — global tier surfaces community summaries
+            final_chunks, community_summaries = _vector_graph_community(
+                query, results, subject_id
+            )
+    except Exception as e:
+        logger.exception("Strategy dispatch failed; degrading to top-N vector results")
+        yield "STATUS: Graph strategy failed — falling back to top vector hits.\n"
+        regular_only, _ = _split_summaries(results)
+        final_chunks = regular_only[:5]
 
-    print(f"[{time.time()}] Router: {len(final_chunks)} chunks selected for context")
+    if community_summaries:
+        yield (
+            f"STATUS: Surfaced {len(community_summaries)} community summary "
+            "as high-level context.\n"
+        )
+
+    logger.info("Router: %d chunks selected for context", len(final_chunks))
     yield f"STATUS: Selected {len(final_chunks)} chunks as context for the answer.\n"
 
-    # --- Think aloud: stream the LLM's reasoning before the answer ---
+    # --- Think aloud (moved off the event loop) ---
     yield "STATUS: Thinking through the question...\n"
-    reasoning = _think_aloud(query, final_chunks, subject_name=subject_name)
+    reasoning = await asyncio.to_thread(
+        _think_aloud, query, final_chunks, subject_name
+    )
     if reasoning:
         for line in reasoning.strip().split("\n"):
             line = line.strip()
@@ -377,8 +424,40 @@ async def route_query(
 
     source_texts = [c.get("text", "") for c in final_chunks if c.get("text")]
 
+    # B6: pull recent correction pairs for this subject and surface the closest
+    # matches to the LLM as few-shot examples. Keeps the wiring simple: rank
+    # by embedded cosine similarity to the current query, take the top 3.
+    correction_pairs: List[Dict] = []
+    try:
+        all_pairs = await get_correction_pairs(subject_id)
+        if all_pairs:
+            correction_pairs = await asyncio.to_thread(
+                _rank_correction_pairs, query, all_pairs, 3
+            )
+    except Exception as e:
+        logger.warning("Correction-pair lookup failed: %s", e)
+
+    # generate_response is a blocking generator; pull it off the loop one chunk
+    # at a time so the SSE stream stays responsive.
     response_parts: List[str] = []
-    for chunk in generate_response(query, final_chunks, subject_name=subject_name):
+    gen_iter = generate_response(
+        query,
+        final_chunks,
+        community_summaries=community_summaries,
+        subject_name=subject_name,
+        correction_pairs=correction_pairs,
+    )
+
+    def _next_chunk(it):
+        try:
+            return next(it)
+        except StopIteration:
+            return None
+
+    while True:
+        chunk = await asyncio.to_thread(_next_chunk, gen_iter)
+        if chunk is None:
+            break
         clean_chunk = filter_toxicity(chunk)
         response_parts.append(clean_chunk)
         yield clean_chunk
@@ -386,8 +465,53 @@ async def route_query(
     # --- Post-generation validation ---
     full_response = "".join(response_parts)
     validation = validate_response(query, full_response, source_texts)
-    print(f"[{time.time()}] Router: validation passed={validation['passed']}, checks={validation['checks']}")
+    logger.info(
+        "Router: validation passed=%s, checks=%s",
+        validation["passed"], validation["checks"],
+    )
 
     # Only cache responses that pass validation
     if cache is not None and validation["passed"]:
         cache.store(query, full_response)
+
+
+async def route_query(
+    query: str,
+    subject_id: int,
+    subject_name: Optional[str] = None,
+    enable_cache: bool = False,
+    enable_multi_hop: bool = False,
+    photo_paths: Optional[List[str]] = None,
+) -> AsyncGenerator[str, None]:
+    """
+    End-to-end retrieval router.
+
+    Wraps the inner pipeline with a hard timeout so a hung downstream call
+    can't pin the stream open indefinitely. On timeout / fatal failure we
+    yield a STATUS message and stop instead of raising into the SSE response.
+    """
+    inner = _route_query_inner(
+        query,
+        subject_id,
+        subject_name=subject_name,
+        enable_cache=enable_cache,
+        enable_multi_hop=enable_multi_hop,
+        photo_paths=photo_paths,
+    )
+    start = time.monotonic()
+    try:
+        while True:
+            remaining = PIPELINE_TIMEOUT_SECONDS - (time.monotonic() - start)
+            if remaining <= 0:
+                yield "STATUS: Pipeline timed out — please try again.\n"
+                return
+            try:
+                chunk = await asyncio.wait_for(inner.__anext__(), timeout=remaining)
+            except StopAsyncIteration:
+                return
+            yield chunk
+    except asyncio.TimeoutError:
+        yield "STATUS: Pipeline timed out — please try again.\n"
+    except Exception:
+        logger.exception("route_query: unhandled error")
+        yield "STATUS: An internal error occurred. Please try again.\n"

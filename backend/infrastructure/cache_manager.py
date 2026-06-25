@@ -6,7 +6,7 @@
 
 import hashlib
 import json
-import os
+import logging
 import time
 from typing import Dict, List, Optional, Tuple
 
@@ -14,12 +14,12 @@ import lancedb
 import numpy as np
 from sentence_transformers import SentenceTransformer
 
+from core.retrieval.isolation import subject_db_path
+
+logger = logging.getLogger(__name__)
 CACHE_TABLE = "_query_cache"
 EMBEDDING_MODEL = "all-MiniLM-L6-v2"
 DEFAULT_TTL = 3600  # seconds
-
-_BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_LANCE_DB_DIR = os.path.join(_BACKEND_DIR, "lance_db")
 
 
 class CacheManager:
@@ -46,8 +46,7 @@ class CacheManager:
         self.similarity_threshold = similarity_threshold
         self._model = SentenceTransformer(embedding_model)
 
-        self._db_path = os.path.join(_LANCE_DB_DIR, f"{subject_id}.db")
-        os.makedirs(os.path.dirname(self._db_path), exist_ok=True)
+        self._db_path = subject_db_path(subject_id)
         self._db = lancedb.connect(self._db_path)
 
     # ------------------------------------------------------------------
@@ -90,7 +89,7 @@ class CacheManager:
         if time.time() - cached_at > self.ttl:
             return None
 
-        print(f"[cache] HIT for query (similarity={similarity:.3f})")
+        logger.info(f"[cache] HIT for query (similarity={similarity:.3f})")
         return best.get("response", None)
 
     def store(self, query: str, response: str) -> None:
@@ -118,7 +117,7 @@ class CacheManager:
         else:
             self._db.create_table(CACHE_TABLE, data=[record])
 
-        print(f"[cache] STORED response for query")
+        logger.info(f"[cache] STORED response for query")
 
     def invalidate(self, query: Optional[str] = None) -> int:
         """
@@ -142,7 +141,7 @@ class CacheManager:
             return 1
 
         self._db.drop_table(CACHE_TABLE)
-        print("[cache] Full cache invalidated")
+        logger.info("[cache] Full cache invalidated")
         return -1  # unknown count
 
     def evict_expired(self) -> int:
@@ -158,7 +157,7 @@ class CacheManager:
             table.delete(f"cached_at < {cutoff}")
         except Exception:
             return 0
-        print(f"[cache] Evicted entries older than {self.ttl}s")
+        logger.info(f"[cache] Evicted entries older than {self.ttl}s")
         return -1
 
 

@@ -20,6 +20,7 @@ from database import DB_PATH
 async def ensure_feedback_tables(db_path: str = DB_PATH) -> None:
     """Create the feedback tables if they don't already exist."""
     async with aiosqlite.connect(db_path) as db:
+        await db.execute("PRAGMA foreign_keys = ON")
         await db.execute("""
             CREATE TABLE IF NOT EXISTS query_feedback (
                 id TEXT PRIMARY KEY,
@@ -44,6 +45,10 @@ async def ensure_feedback_tables(db_path: str = DB_PATH) -> None:
                 FOREIGN KEY (feedback_id) REFERENCES query_feedback(id)
             )
         """)
+        await db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_feedback_subject "
+            "ON query_feedback(subject_id)"
+        )
         await db.commit()
 
 
@@ -74,10 +79,14 @@ async def record_feedback(
         feedback_type: 'explicit' (user-submitted) or 'implicit' (inferred).
         db_path: Path to the SQLite database.
     """
+    if rating is None or not (0 <= rating <= 5):
+        raise ValueError("rating must be an integer between 0 and 5")
+
     feedback_id = str(uuid.uuid4())
     now = time.time()
 
     async with aiosqlite.connect(db_path) as db:
+        await db.execute("PRAGMA foreign_keys = ON")
         await db.execute(
             """INSERT INTO query_feedback
                (id, subject_id, query_text, response_text, rating, comment,
@@ -103,6 +112,7 @@ async def record_chunk_relevance(
     query. Builds a labelled dataset for future retrieval tuning.
     """
     async with aiosqlite.connect(db_path) as db:
+        await db.execute("PRAGMA foreign_keys = ON")
         await db.execute(
             """INSERT INTO retrieval_metrics
                (id, feedback_id, chunk_source, chunk_text, was_relevant, created_at)
@@ -119,13 +129,18 @@ async def record_chunk_relevance(
 
 async def get_feedback_summary(
     subject_id: int,
-    limit: int = 100,
+    low_rated_limit: int = 100,
     db_path: str = DB_PATH,
 ) -> Dict[str, Any]:
     """
     Returns an aggregated summary of feedback for a subject.
+
+    Args:
+        low_rated_limit: maximum number of low-rated entries to include in the
+            ``low_rated_queries`` list. Does not affect the aggregate counts.
     """
     async with aiosqlite.connect(db_path) as db:
+        await db.execute("PRAGMA foreign_keys = ON")
         db.row_factory = aiosqlite.Row
 
         # Average rating
@@ -151,7 +166,7 @@ async def get_feedback_summary(
             "SELECT query_text, response_text, rating, comment, correction "
             "FROM query_feedback WHERE subject_id = ? AND rating <= 2 "
             "ORDER BY created_at DESC LIMIT ?",
-            (subject_id, limit),
+            (subject_id, low_rated_limit),
         )
         low_rated = [dict(r) for r in await cursor.fetchall()]
 
@@ -173,6 +188,7 @@ async def get_low_quality_chunks(
     they may need re-indexing or removal.
     """
     async with aiosqlite.connect(db_path) as db:
+        await db.execute("PRAGMA foreign_keys = ON")
         db.row_factory = aiosqlite.Row
         cursor = await db.execute(
             """
@@ -200,6 +216,7 @@ async def get_correction_pairs(
     These can be used for fine-tuning or as few-shot examples.
     """
     async with aiosqlite.connect(db_path) as db:
+        await db.execute("PRAGMA foreign_keys = ON")
         db.row_factory = aiosqlite.Row
         cursor = await db.execute(
             "SELECT query_text, response_text, correction FROM query_feedback "

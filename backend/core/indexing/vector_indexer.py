@@ -1,13 +1,12 @@
-import os
+import logging
 from typing import Dict, List, Optional
 
 import lancedb
 from sentence_transformers import SentenceTransformer
 
-# Resolve the lance_db directory relative to the project's backend/ folder,
-# so the path is stable regardless of the working directory.
-_BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-_LANCE_DB_DIR = os.path.join(_BACKEND_DIR, "lance_db")
+from core.retrieval.isolation import subject_db_path
+
+logger = logging.getLogger(__name__)
 
 
 def embed_and_store(
@@ -35,12 +34,12 @@ def embed_and_store(
         embedding_model: The SentenceTransformer model name to use.
     """
     if not chunks:
-        print("No chunks to embed and store.")
+        logger.info("No chunks to embed and store.")
         return
 
     entity_id_map = entity_id_map or {}
 
-    print("Generating embeddings for all chunks...")
+    logger.info("Generating embeddings for all chunks...")
     model = SentenceTransformer(embedding_model)
     embeddings = model.encode(chunks, show_progress_bar=True)
 
@@ -67,17 +66,16 @@ def embed_and_store(
             }
         )
 
-    db_path = os.path.join(_LANCE_DB_DIR, f"{subject_id}.db")
-    os.makedirs(os.path.dirname(db_path), exist_ok=True)
+    db_path = subject_db_path(subject_id)
     db = lancedb.connect(db_path)
     table_name = "documents"
 
     if table_name in db.table_names():
         table = db.open_table(table_name)
-        print(f"Deleting old entries for {document_source}...")
+        logger.info(f"Deleting old entries for {document_source}...")
         table.delete(f"source = '{document_source}'")
-        print(f"Adding {len(data)} new chunks for {document_source}.")
+        logger.info(f"Adding {len(data)} new chunks for {document_source}.")
         table.add(data)
     else:
-        print(f"Creating new table '{table_name}' with {len(data)} chunks.")
+        logger.info(f"Creating new table '{table_name}' with {len(data)} chunks.")
         db.create_table(table_name, data=data)

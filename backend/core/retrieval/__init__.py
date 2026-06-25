@@ -1,1 +1,1 @@
-from . import vector_search, graph_traversal, web_fallback, router
+from . import vector_search, graph_traversal, classifier, web_fallback, router

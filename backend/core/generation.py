@@ -3,12 +3,13 @@
 # Synthesises raw text chunks and graph relationships into a final prompt
 # for the LLM, then streams the response.
 
+import logging
 import time
 from typing import Dict, Generator, List, Optional
 
-import ollama
+from core.llm import Purpose, get_provider
 
-DEFAULT_MODEL = "gemma3:12b"
+logger = logging.getLogger(__name__)
 
 
 def _format_chunk_context(search_results: List[Dict]) -> str:
@@ -52,9 +53,9 @@ def _format_relationship_context(search_results: List[Dict]) -> str:
 def generate_response(
     query: str,
     search_results: List[Dict],
-    model: str = DEFAULT_MODEL,
     community_summaries: Optional[List[str]] = None,
     subject_name: Optional[str] = None,
+    correction_pairs: Optional[List[Dict[str, str]]] = None,
 ) -> Generator[str, None, None]:
     """
     Builds a context-rich prompt from text chunks, graph relationships, and
@@ -64,10 +65,12 @@ def generate_response(
         query: The user's question.
         search_results: Retrieved chunks (may include ``relationships``
             metadata from the extraction pipeline).
-        model: The Ollama model to use for generation.
         community_summaries: Optional high-level summaries produced by
             ``infrastructure.graph_maintenance`` for broad-level context.
         subject_name: The academic subject/discipline the student is studying.
+        correction_pairs: Optional ``[{query_text, response_text, correction}]``
+            entries from the feedback loop; injected as few-shot examples so
+            the model can mimic the user-corrected style.
 
     Yields:
         Streamed response tokens.
@@ -100,8 +103,24 @@ IMPORTANT — Academic Discipline Context:
 The student is studying **{subject_name}**. You MUST interpret their question and all terminology within the context of {subject_name}. Ambiguous terms should be understood as they would be used in {subject_name}. For example, "transformer" means a neural network architecture in Computer Science, an electrical device in Physics, and a shape-shifting robot franchise in Art/Media Studies. Always tailor your answer to a {subject_name} student.
 """
 
+    correction_section = ""
+    if correction_pairs:
+        lines = []
+        for i, pair in enumerate(correction_pairs, 1):
+            q = pair.get("query_text", "")
+            corrected = pair.get("correction") or pair.get("response_text", "")
+            if q and corrected:
+                lines.append(
+                    f"Example {i} — past question:\n{q}\nUser-approved answer:\n{corrected}"
+                )
+        if lines:
+            correction_section = (
+                "\nPast user-approved answers on similar questions (mirror this "
+                "style and accuracy):\n" + "\n\n".join(lines) + "\n"
+            )
+
     prompt = f"""You are a knowledgeable academic tutor helping a student study. Answer the student's question using the provided context as your primary source.
-{subject_section}
+{subject_section}{correction_section}
 Guidelines:
 1.  Ground your answer in the provided context. Refer to and quote relevant passages where helpful.
 2.  If the context is partially relevant, extract what you can and clearly indicate what is covered vs. what isn't.
@@ -118,11 +137,9 @@ Student's Question: {query}
 
 Answer:"""
 
-    print(f"[{time.time()}] Generating response from Ollama ({model})...")
-    response = ollama.generate(model=model, prompt=prompt, stream=True)
-
-    for chunk in response:
-        yield chunk["response"]
+    provider = get_provider(Purpose.GENERATION)
+    logger.info("Generating response via %s (%s)", type(provider).__name__, provider.model)
+    yield from provider.generate_stream(prompt)
 
 
 # ---------------------------------------------------------------------------

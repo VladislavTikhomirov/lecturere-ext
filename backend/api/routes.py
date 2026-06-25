@@ -5,7 +5,7 @@ from .schemas import QueryRequest, Subject, ChatMessage, FeedbackRequest
 from core.retrieval.router import route_query
 from ingestion import process_file_async
 from infrastructure.feedback_loop import record_feedback, get_feedback_summary
-from infrastructure.graph_maintenance import run_maintenance
+from infrastructure.graph_maintenance import run_maintenance, run_maintenance_async
 from infrastructure.cache_manager import CacheManager
 import shutil
 import os
@@ -111,13 +111,21 @@ async def create_subject(subject: Subject, db = Depends(get_db_connection)):
 
 @router.delete("/subjects/{subject_id}", tags=["Subjects"])
 async def delete_subject(subject_id: int):
-    """Clean up LanceDB and upload data when a subject is deleted."""
+    """Clean up LanceDB, persistent graph, and uploads when a subject is deleted."""
     import shutil as _shutil
 
-    # Remove the LanceDB directory for this subject
-    lance_dir = os.path.join(_BACKEND_DIR, "lance_db", f"{subject_id}.db")
+    from core.retrieval.isolation import subject_db_path, subject_graph_path
+
+    lance_dir = subject_db_path(subject_id)
     if os.path.exists(lance_dir):
         _shutil.rmtree(lance_dir, ignore_errors=True)
+
+    graph_file = subject_graph_path(subject_id)
+    if os.path.exists(graph_file):
+        try:
+            os.remove(graph_file)
+        except OSError:
+            pass
 
     return JSONResponse(content={"status": "deleted", "subject_id": subject_id})
 
@@ -132,8 +140,9 @@ async def create_upload_file(subject_id: int, file: UploadFile = File(...)):
 
     chunk_count = await process_file_async(file_path, subject_id)
 
-    # Run graph maintenance after ingestion to update community summaries
-    maintenance_result = run_maintenance(subject_id)
+    # Run graph maintenance after ingestion to update community summaries.
+    # Use the async variant so the heavy CPU/LLM work runs off the event loop.
+    maintenance_result = await run_maintenance_async(subject_id)
 
     return {
         "filename": file.filename,
@@ -236,7 +245,7 @@ async def get_subject_graph(subject_id: int):
 
 @router.post("/subjects/{subject_id}/maintenance", tags=["Maintenance"])
 async def trigger_maintenance(subject_id: int):
-    result = run_maintenance(subject_id)
+    result = await run_maintenance_async(subject_id)
     return JSONResponse(content=result)
 
 @router.delete("/subjects/{subject_id}/cache", tags=["Cache"])
