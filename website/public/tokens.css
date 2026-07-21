@@ -1,0 +1,160 @@
+/* ===================================================================
+   Lecturer.AI — design tokens (Tier 0)
+   The single source of truth. No other stylesheet defines raw hex.
+   Order: light defaults → system-dark override → manual data-theme override.
+   =================================================================== */
+
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@300;400;500;600&family=IBM+Plex+Serif:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap');
+
+:root {
+  /* ---- Surfaces — warm paper ---- */
+  --paper:         #F7F3EC;
+  --card:          #FCFAF5;
+  --panel:         #EFE9DE;
+  --border:        #E2DACB;
+  --border-strong: #D4C9B5;
+
+  /* ---- Ink (warm near-black) ---- */
+  --ink:           #232019;
+  --text-2:        #6A6456;
+  --text-muted:    #9C9485;
+
+  /* ---- Accent — slate blue, the one nav/link colour ---- */
+  --accent:        #3F6BA3;
+  --accent-hover:  #345A88;
+  --accent-tint:   #E7EEF6;
+  --on-accent:     #FFFFFF;
+
+  /* ---- Semantic — wired to ingestion funnel ---- */
+  --success:       #3C6D4E;
+  --success-tint:  #E7F0E8;
+  --warning:       #9A6E1C;
+  --warning-tint:  #F6ECD8;
+  --danger:        #A03A33;
+  --danger-tint:   #F5E3E1;
+
+  /* ---- Shape & rhythm ---- */
+  --radius-sm:     6px;
+  --radius:       10px;
+  --radius-card:  14px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* ---- Type ---- */
+  --font-ui:      "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: "IBM Plex Serif", Georgia, "Times New Roman", serif;
+  --font-mono:    "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+
+  --t-12:  12px;
+  --t-13:  13px;
+  --t-14:  14px;
+  --t-16:  16px;
+  --t-18:  18px;
+  --t-22:  22px;
+  --t-28:  28px;
+
+  --shell-top:        56px;
+  --shell-rail:       240px;
+  --shell-materials:  280px;
+  --content-max:     720px;
+  --page-max:       1280px;
+
+  /* ---- Motion (calibrated; do not multiply use sites) ---- */
+  --ease-soft: cubic-bezier(0.32, 0.72, 0, 1);
+  --d-fast:    140ms;
+  --d-base:    240ms;
+  --d-slow:    600ms;
+
+  color-scheme: light;
+}
+
+/* ---- Graph categorical scale — separate from brand palette ----
+   Pair with a second cue (shape/border weight) so communities never
+   rely on hue alone. */
+:root {
+  --g1:  #4E7CA8;
+  --g2:  #6E9A6B;
+  --g3:  #C08457;
+  --g4:  #8A5A78;
+  --g5:  #4F938C;
+  --g6:  #C0A24E;
+  --g7:  #C07A7A;
+  --g8:  #6B6CA8;
+  --g9:  #8A9255;
+  --g10: #A8624C;
+}
+
+/* ===================================================================
+   Dark mode — system preference (when no manual data-theme set)
+   =================================================================== */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper:         #1A1813;
+    --card:          #232019;
+    --panel:         #2B271F;
+    --border:        #3A3428;
+    --border-strong: #4A4334;
+
+    --ink:           #ECE6D9;
+    --text-2:        #ADA593;
+    --text-muted:    #7C7566;
+
+    --accent:        #7FA9D6;
+    --accent-hover:  #92B6DD;
+    --accent-tint:   #21303F;
+    --on-accent:     #11243A;
+
+    --success: #80B594;  --success-tint: #1E2E24;
+    --warning: #D3A24F;  --warning-tint: #2E2716;
+    --danger:  #D6877F;  --danger-tint:  #2E1C1A;
+
+    color-scheme: dark;
+  }
+  :root:not([data-theme="light"]) {
+    --g1:  #6B97C2;  --g2:  #8AB387;  --g3:  #D69E78;  --g4:  #A77B99;  --g5:  #6FB1A9;
+    --g6:  #D6BC74;  --g7:  #D69997;  --g8:  #8C8CC2;  --g9:  #A8B074;  --g10: #C5826F;
+  }
+}
+
+/* ===================================================================
+   Manual dark — wins over OS preference. Used by Account theme toggle.
+   =================================================================== */
+[data-theme="dark"] {
+  --paper:         #1A1813;
+  --card:          #232019;
+  --panel:         #2B271F;
+  --border:        #3A3428;
+  --border-strong: #4A4334;
+
+  --ink:           #ECE6D9;
+  --text-2:        #ADA593;
+  --text-muted:    #7C7566;
+
+  --accent:        #7FA9D6;
+  --accent-hover:  #92B6DD;
+  --accent-tint:   #21303F;
+  --on-accent:     #11243A;
+
+  --success: #80B594;  --success-tint: #1E2E24;
+  --warning: #D3A24F;  --warning-tint: #2E2716;
+  --danger:  #D6877F;  --danger-tint:  #2E1C1A;
+
+  --g1:  #6B97C2;  --g2:  #8AB387;  --g3:  #D69E78;  --g4:  #A77B99;  --g5:  #6FB1A9;
+  --g6:  #D6BC74;  --g7:  #D69997;  --g8:  #8C8CC2;  --g9:  #A8B074;  --g10: #C5826F;
+
+  color-scheme: dark;
+}
+
+/* Honour reduced-motion as a floor — components should rely on these. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --d-fast: 0ms;
+    --d-base: 0ms;
+    --d-slow: 0ms;
+  }
+}

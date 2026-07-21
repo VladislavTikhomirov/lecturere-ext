@@ -484,34 +484,19 @@ async def route_query(
     photo_paths: Optional[List[str]] = None,
 ) -> AsyncGenerator[str, None]:
     """
-    End-to-end retrieval router.
-
-    Wraps the inner pipeline with a hard timeout so a hung downstream call
-    can't pin the stream open indefinitely. On timeout / fatal failure we
-    yield a STATUS message and stop instead of raising into the SSE response.
+    Pipeline-aware entry point. Selects local vs cloud pipeline by
+    ``LLM_MODE`` and delegates the streaming. The pipeline applies the
+    global timeout itself.
     """
-    inner = _route_query_inner(
+    from core.pipeline import get_pipeline
+
+    pipeline = get_pipeline()
+    async for chunk in pipeline.stream_with_timeout(
         query,
         subject_id,
         subject_name=subject_name,
         enable_cache=enable_cache,
         enable_multi_hop=enable_multi_hop,
         photo_paths=photo_paths,
-    )
-    start = time.monotonic()
-    try:
-        while True:
-            remaining = PIPELINE_TIMEOUT_SECONDS - (time.monotonic() - start)
-            if remaining <= 0:
-                yield "STATUS: Pipeline timed out — please try again.\n"
-                return
-            try:
-                chunk = await asyncio.wait_for(inner.__anext__(), timeout=remaining)
-            except StopAsyncIteration:
-                return
-            yield chunk
-    except asyncio.TimeoutError:
-        yield "STATUS: Pipeline timed out — please try again.\n"
-    except Exception:
-        logger.exception("route_query: unhandled error")
-        yield "STATUS: An internal error occurred. Please try again.\n"
+    ):
+        yield chunk

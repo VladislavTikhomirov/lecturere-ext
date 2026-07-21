@@ -30,10 +30,15 @@ class OllamaProvider(LLMProvider):
         self.purpose = purpose
         self.model = model or _DEFAULT_MODELS[purpose]
 
-    def _options(self, timeout: Optional[float], json_mode: bool) -> dict:
+    def _options(
+        self, timeout: Optional[float], max_tokens: Optional[int]
+    ) -> dict:
         opts = {}
         if timeout is not None:
             opts["timeout"] = timeout
+        if max_tokens is not None:
+            # Ollama's option name for the output cap.
+            opts["num_predict"] = int(max_tokens)
         return opts
 
     def generate(
@@ -43,13 +48,14 @@ class OllamaProvider(LLMProvider):
         json_mode: bool = False,
         images: Optional[List[str]] = None,
         timeout: Optional[float] = None,
+        max_tokens: Optional[int] = None,
     ) -> str:
         kwargs = {"model": self.model, "prompt": prompt, "stream": False}
         if images:
             kwargs["images"] = images
         if json_mode:
             kwargs["format"] = "json"
-        opts = self._options(timeout, json_mode)
+        opts = self._options(timeout, max_tokens)
         if opts:
             kwargs["options"] = opts
         try:
@@ -65,11 +71,12 @@ class OllamaProvider(LLMProvider):
         *,
         images: Optional[List[str]] = None,
         timeout: Optional[float] = None,
+        max_tokens: Optional[int] = None,
     ) -> Iterator[str]:
         kwargs = {"model": self.model, "prompt": prompt, "stream": True}
         if images:
             kwargs["images"] = images
-        opts = self._options(timeout, False)
+        opts = self._options(timeout, max_tokens)
         if opts:
             kwargs["options"] = opts
         try:

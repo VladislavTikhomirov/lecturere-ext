@@ -3,51 +3,164 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Account - Lecturer</title>
-    <link rel="stylesheet" href="modern.css">
+    <title>Account — Lecturer.AI</title>
+    <meta name="lecturer-mode" content="local:gemma3:12b">
+    <link rel="stylesheet" href="tokens.css">
+    <link rel="stylesheet" href="app.css">
+    <style>
+      .account-main { padding: var(--space-8) var(--space-6); overflow-y: auto; }
+      .account-inner { max-width: 720px; margin: 0 auto; display: flex; flex-direction: column; gap: var(--space-6); }
+      .account-inner h1 { font-family: var(--font-display); font-weight: 500; letter-spacing: -0.01em; font-size: var(--t-28); margin-bottom: var(--space-2); }
+      .account-inner .subtitle { color: var(--text-2); margin: 0; }
+      .settings-card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-card); padding: var(--space-6); }
+      .settings-card h2 { font: 500 var(--t-18)/1.2 var(--font-display); margin: 0 0 var(--space-4); }
+      .settings-card .card-lede { font-size: var(--t-13); color: var(--text-2); margin: -8px 0 var(--space-4); }
+      .settings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); }
+      .theme-toggle { display: inline-flex; gap: 2px; background: var(--panel); padding: 3px; border-radius: var(--radius); border: 1px solid var(--border); }
+      .theme-toggle button { padding: 6px 12px; font: 500 var(--t-13)/1 var(--font-ui); background: transparent; border: 0; border-radius: var(--radius-sm); color: var(--text-2); cursor: pointer; }
+      .theme-toggle button.is-active { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+      .mode-preview { display: inline-flex; align-items: center; gap: 6px; font-family: var(--font-mono); font-size: var(--t-12); color: var(--text-2); padding: 4px 10px; background: var(--panel); border: 1px solid var(--border); border-radius: 999px; }
+      @media (max-width: 720px) { .settings-grid { grid-template-columns: 1fr; } }
+    </style>
 </head>
 <body>
-    <nav class="nav">
-        <a href="/">Lecturer.AI</a>
-        <div>
-            <a href="/subjects">Chat</a>
-            <a href="#" id="logout-button">Logout</a>
-        </div>
-    </nav>
+    <div class="shell" id="shell-root"></div>
 
-    <div class="main-content">
-        <div class="form-container">
-            <h2>Account Settings</h2>
-            <form id="update-name-form" class="form-group">
-                <label for="firstname">First Name</label>
-                <input type="text" id="firstname" name="firstname" placeholder="First Name" required>
-                <label for="lastname">Last Name</label>
-                <input type="text" id="lastname" name="lastname" placeholder="Last Name" required>
-                <button type="submit" class="btn">Update Name</button>
+    <template id="tpl-main">
+      <div class="account-main">
+        <div class="account-inner">
+          <div>
+            <h1>Account</h1>
+            <p class="subtitle">Profile, preferences, and how answers get generated.</p>
+          </div>
+
+          <section class="settings-card">
+            <h2>Profile</h2>
+            <p class="card-lede">Your name appears in the top bar and on shared views.</p>
+            <form id="update-name-form">
+              <div class="form-row settings-grid">
+                <div>
+                  <label for="firstname">First name</label>
+                  <input type="text" id="firstname" name="firstname" required>
+                </div>
+                <div>
+                  <label for="lastname">Last name</label>
+                  <input type="text" id="lastname" name="lastname" required>
+                </div>
+              </div>
+              <div class="form-actions">
+                <button type="submit" class="btn">Save name</button>
+              </div>
             </form>
+          </section>
 
-            <div id="change-email-form">
-                <form id="update-email-form" class="form-group">
-                    <label for="email">New Email</label>
-                    <input type="email" id="email" name="email" placeholder="New Email" required>
-                    <button type="submit" class="btn">Update Email</button>
-                </form>
+          <section class="settings-card" id="change-email-form">
+            <h2>Email</h2>
+            <p class="card-lede">Changing your email sends a six-digit code to the new address.</p>
+            <form id="update-email-form">
+              <div class="form-row">
+                <label for="email">New email</label>
+                <input type="email" id="email" name="email" required>
+              </div>
+              <div class="form-actions">
+                <button type="submit" class="btn">Update email</button>
+              </div>
+            </form>
+          </section>
+
+          <section class="settings-card">
+            <h2>Password</h2>
+            <p class="card-lede">Choose something long over something complicated.</p>
+            <form id="update-password-form">
+              <div class="form-row">
+                <label for="current_password">Current password</label>
+                <input type="password" id="current_password" name="current_password" autocomplete="current-password" required>
+              </div>
+              <div class="form-row">
+                <label for="new_password">New password</label>
+                <input type="password" id="new_password" name="new_password" autocomplete="new-password" required>
+              </div>
+              <div class="form-actions">
+                <button type="submit" class="btn">Update password</button>
+              </div>
+            </form>
+          </section>
+
+          <section class="settings-card">
+            <h2>Answering mode</h2>
+            <p class="card-lede">Local runs against Ollama on your machine. Cloud sends requests to Anthropic with cost guardrails applied.</p>
+            <div style="display:flex;align-items:center;gap:var(--space-3);flex-wrap:wrap">
+              <div class="theme-toggle" role="tablist" aria-label="Answering mode">
+                <button type="button" data-mode="local" class="is-active">Local · Ollama</button>
+                <button type="button" data-mode="cloud">Cloud · Anthropic</button>
+              </div>
+              <span class="mode-preview" id="mode-preview"><span style="width:6px;height:6px;border-radius:50%;background:var(--accent)"></span>Local · gemma3:12b</span>
             </div>
+            <p class="field-help" style="margin-top:var(--space-3)">The mode chip in the top bar always reflects what's actually configured on the server.</p>
+          </section>
 
-            <form id="update-password-form" class="form-group">
-                <label for="current_password">Current Password</label>
-                <input type="password" id="current_password" name="current_password" placeholder="Current Password" required>
-                <label for="new_password">New Password</label>
-                <input type="password" id="new_password" name="new_password" placeholder="New Password" required>
-                <button type="submit" class="btn">Update Password</button>
-            </form>
+          <section class="settings-card">
+            <h2>Appearance</h2>
+            <p class="card-lede">System matches your OS; manual overrides win over that.</p>
+            <div class="theme-toggle" id="theme-toggle" role="tablist" aria-label="Theme">
+              <button type="button" data-theme="system" class="is-active">System</button>
+              <button type="button" data-theme="light">Light</button>
+              <button type="button" data-theme="dark">Dark</button>
+            </div>
+          </section>
         </div>
-    </div>
+      </div>
+    </template>
 
-    <footer class="footer">
-        <p>&copy; 2026 Lecturer. All rights reserved.</p>
-    </footer>
+    <script src="shell.js"></script>
+    <script>
+      (function () {
+        Shell.mount({
+          activeView: 'account',
+          userName: 'Vlad',
+          showSubjects: true,
+          mainSlotHtml: document.getElementById('tpl-main').innerHTML,
+          onMounted: function () {
+            // Theme toggle drives data-theme on <html>.
+            const themeToggle = document.getElementById('theme-toggle');
+            const stored = localStorage.getItem('lecturer-theme') || 'system';
+            function apply(mode) {
+              if (mode === 'system') document.documentElement.removeAttribute('data-theme');
+              else document.documentElement.setAttribute('data-theme', mode);
+              themeToggle.querySelectorAll('button').forEach(b => {
+                b.classList.toggle('is-active', b.dataset.theme === mode);
+              });
+              localStorage.setItem('lecturer-theme', mode);
+            }
+            apply(stored);
+            themeToggle.addEventListener('click', function (e) {
+              const b = e.target.closest('button[data-theme]');
+              if (b) apply(b.dataset.theme);
+            });
 
+            // Answering mode toggle (visual only for now; wire to backend later).
+            const modeButtons = document.querySelectorAll('[data-mode]');
+            const modePreview = document.getElementById('mode-preview');
+            modeButtons.forEach(function (b) {
+              b.addEventListener('click', function () {
+                modeButtons.forEach(x => x.classList.remove('is-active'));
+                b.classList.add('is-active');
+                const isCloud = b.dataset.mode === 'cloud';
+                modePreview.innerHTML =
+                  '<span style="width:6px;height:6px;border-radius:50%;background:' + (isCloud ? 'var(--g3)' : 'var(--accent)') + '"></span>' +
+                  (isCloud ? 'Cloud · claude-sonnet-4-6' : 'Local · gemma3:12b');
+              });
+            });
+          }
+        });
+
+        // Apply saved theme on first paint too, before shell mount.
+        const storedEarly = localStorage.getItem('lecturer-theme');
+        if (storedEarly && storedEarly !== 'system') {
+          document.documentElement.setAttribute('data-theme', storedEarly);
+        }
+      })();
+    </script>
     <script src="script.js"></script>
 </body>
 </html>

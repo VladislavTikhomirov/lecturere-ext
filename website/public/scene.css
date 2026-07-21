@@ -1,0 +1,288 @@
+/* ================================================================
+   Scene — Arabian night → sunlit dune, scroll-driven ambient backdrop.
+   Runtime target: Chromium (native `animation-timeline: scroll()`).
+   All scene colours derive from tokens.css. No raw hex outside the
+   §2 block below and its §7 dark override.
+
+   Layer stack (back → front):
+     .scene__sky           the sky gradient
+     .scene__stars         tiled radial-gradient dots (opacity 1→0)
+     .scene__moon / __sun  celestial discs (one each half of scroll)
+     .scene__dunes-far     distant ridge (slow parallax)
+     .scene__dunes-near    foreground ridge (faster parallax)
+     .scene__haze          thin atmospheric veil near horizon
+   ================================================================ */
+
+/* Register the animated properties so the browser interpolates them
+   rather than hard-swapping at keyframe boundaries. */
+@property --sky-top       { syntax: "<color>";  inherits: true; initial-value: #0F0E0B; }
+@property --sky-horizon   { syntax: "<color>";  inherits: true; initial-value: #21303F; }
+@property --dune-fill     { syntax: "<color>";  inherits: true; initial-value: #2B271F; }
+@property --star-opacity  { syntax: "<number>"; inherits: true; initial-value: 1; }
+
+/* ── §2 Scene tokens (derived from existing tokens; comments name origin) ── */
+:root {
+  /* Night end — dark-theme surfaces + accent as moonlight */
+  --scene-night-zenith:  #0F0E0B; /* one notch deeper than dark --paper */
+  --scene-night-mid:     #1A1813; /* = dark --paper */
+  --scene-night-horizon: #21303F; /* = dark --accent-tint (slate glow)  */
+  --scene-night-dune:    #2B271F; /* = dark --panel (dune silhouette)   */
+  --scene-moon:          #7FA9D6; /* = dark --accent                    */
+  --scene-star:          #ECE6D9; /* = dark --ink                       */
+
+  /* Dawn — amber semantic (warning) family */
+  --scene-dawn-zenith:   #4A4334; /* = dark --border-strong             */
+  --scene-dawn-horizon:  #9A6E1C; /* = --warning                        */
+  --scene-dawn-glow:     #D3A24F; /* = dark --warning                   */
+  --scene-dawn-dune:     #6A6456; /* = --text-2                         */
+
+  /* Day end — light-theme surfaces (literal sand) */
+  --scene-day-zenith:    #F7F3EC; /* = light --paper                    */
+  --scene-day-horizon:   #F6ECD8; /* = --warning-tint                   */
+  --scene-day-dune:      #D4C9B5; /* = light --border-strong (sand)     */
+  --scene-day-ridge:     #EFE9DE; /* = light --panel (lit ridge)        */
+  --scene-sun:           #F6ECD8; /* = --warning-tint                   */
+}
+
+/* ── §7 Dark theme: end on moonlit dune, never bright daylight ── */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --scene-day-zenith:  #2B271F; /* = dark --panel                    */
+    --scene-day-horizon: #4A4334; /* = dark --border-strong            */
+    --scene-day-dune:    #3A3428; /* = dark --border                   */
+    --scene-day-ridge:   #4A4334;
+    --scene-sun:         #7FA9D6; /* the "sun" reads as a low moon     */
+    --scene-dawn-horizon:#5A4A28; /* mute amber so dawn is a hush      */
+  }
+}
+[data-theme="dark"] {
+  --scene-day-zenith:  #2B271F;
+  --scene-day-horizon: #4A4334;
+  --scene-day-dune:    #3A3428;
+  --scene-day-ridge:   #4A4334;
+  --scene-sun:         #7FA9D6;
+  --scene-dawn-horizon:#5A4A28;
+}
+
+/* ── Body / shell transparency so the scene shows through ── */
+body.has-scene { background: transparent; }
+body.has-scene.landing,
+body.has-scene.auth-page,
+body.has-scene .landing,
+body.has-scene .auth-shell,
+body.has-scene .shell { background: transparent; }
+
+/* Translucent top-bar / auth-top so the sky bleeds through */
+body.has-scene .shell-topbar,
+body.has-scene .auth-top {
+  background: color-mix(in oklab, var(--panel) 72%, transparent);
+  backdrop-filter: blur(10px) saturate(1.1);
+  -webkit-backdrop-filter: blur(10px) saturate(1.1);
+}
+
+/* Auth pages have too short a scroll range for the celestial journey
+   to resolve — moon stays pinned at its start pose, sun never rises.
+   Hide both; keep sky, stars, haze, and dunes for the atmosphere. */
+body.auth-page .scene__moon,
+body.auth-page .scene__sun { display: none; }
+body.has-scene .landing-nav {
+  background: color-mix(in oklab, var(--panel) 60%, transparent);
+  backdrop-filter: blur(10px) saturate(1.1);
+  -webkit-backdrop-filter: blur(10px) saturate(1.1);
+  border-bottom: 1px solid var(--border);
+}
+
+/* ── The layer ── */
+.scene {
+  position: fixed; inset: 0; z-index: -1;
+  pointer-events: none;
+  overflow: hidden;
+  contain: strict;                       /* isolate the repaint */
+  animation: sky-journey linear both;
+  animation-timeline: scroll(root block);
+}
+
+/* Sky */
+.scene__sky {
+  position: absolute; inset: 0;
+  background: linear-gradient(to bottom,
+    var(--sky-top)     0%,
+    var(--sky-top)     42%,
+    var(--sky-horizon) 78%,
+    var(--sky-horizon) 100%);
+  will-change: background;
+}
+
+/* Haze */
+.scene__haze {
+  position: absolute; inset: 0;
+  background: linear-gradient(to top,
+    color-mix(in oklab, var(--sky-horizon) 45%, transparent) 0%,
+    transparent 30%);
+  opacity: 0.6;
+}
+
+/* Star field (opacity animates; positions static) */
+.scene__stars {
+  position: absolute; inset: 0;
+  opacity: var(--star-opacity);
+  background-image:
+    radial-gradient(1.5px 1.5px at  6% 12%, var(--scene-star), transparent 60%),
+    radial-gradient(1px   1px   at 12% 18%, var(--scene-star), transparent 60%),
+    radial-gradient(1px   1px   at 18%  8%, var(--scene-star), transparent 60%),
+    radial-gradient(1.5px 1.5px at 22% 24%, var(--scene-star), transparent 60%),
+    radial-gradient(1px   1px   at 28% 15%, var(--scene-star), transparent 60%),
+    radial-gradient(1px   1px   at 34% 42%, var(--scene-star), transparent 60%),
+    radial-gradient(1.2px 1.2px at 41%  6%, var(--scene-star), transparent 60%),
+    radial-gradient(1px   1px   at 46% 20%, var(--scene-star), transparent 60%),
+    radial-gradient(1px   1px   at 53% 30%, var(--scene-star), transparent 60%),
+    radial-gradient(1.5px 1.5px at 58% 12%, var(--scene-star), transparent 60%),
+    radial-gradient(1px   1px   at 64% 22%, var(--scene-star), transparent 60%),
+    radial-gradient(1px   1px   at 68%  8%, var(--scene-star), transparent 60%),
+    radial-gradient(1.5px 1.5px at 72% 30%, var(--scene-star), transparent 60%),
+    radial-gradient(1px   1px   at 76% 14%, var(--scene-star), transparent 60%),
+    radial-gradient(1px   1px   at 82% 26%, var(--scene-star), transparent 60%),
+    radial-gradient(1px   1px   at 88% 22%, var(--scene-star), transparent 60%),
+    radial-gradient(1px   1px   at 93% 10%, var(--scene-star), transparent 60%),
+    radial-gradient(1px   1px   at 46%  8%, var(--scene-star), transparent 60%);
+  background-repeat: no-repeat;
+}
+
+/* Moon & Sun */
+.scene__moon,
+.scene__sun {
+  position: absolute;
+  width: clamp(48px, 8vw, 96px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  animation: linear both;
+  animation-timeline: scroll(root block);
+}
+.scene__moon {
+  top: 12%; left: 62%;
+  background: transparent;
+  /* Outer halo — the SVG body sits inside; halo comes from the box-shadow. */
+  box-shadow:
+    0 0 40px 8px color-mix(in oklab, var(--scene-moon) 40%, transparent),
+    0 0 90px 24px color-mix(in oklab, var(--scene-moon) 18%, transparent);
+  animation-name: moon-set;
+  /* Prevent the SVG from being clipped by border-radius so craters near
+     the rim still render properly. */
+  overflow: visible;
+}
+.scene__moon-body {
+  position: absolute; inset: 0;
+  width: 100%; height: 100%;
+  overflow: visible;
+  /* Subtle inner ring keeps the disc edge from feeling hard. */
+  filter: drop-shadow(0 0 1px color-mix(in oklab, var(--scene-moon) 60%, transparent));
+}
+/* Base disc — three-stop radial to suggest lit-from-upper-left volume */
+.scene__moon-body .moon-stop-hi   { stop-color: color-mix(in oklab, var(--scene-moon) 84%, #FFFFFF 16%); }
+.scene__moon-body .moon-stop-face { stop-color: var(--scene-moon); }
+.scene__moon-body .moon-stop-lo   { stop-color: color-mix(in oklab, var(--scene-moon) 72%, #000000 28%); }
+/* Maria — the darker basalt patches. Kept low-opacity so they read as
+   texture rather than blocks. */
+.scene__moon-body .moon-maria ellipse {
+  fill: color-mix(in oklab, var(--scene-moon) 68%, #000000 32%);
+  opacity: 0.42;
+}
+/* Craters — small darker dots for etched detail. */
+.scene__moon-body .moon-craters circle {
+  fill: color-mix(in oklab, var(--scene-moon) 55%, #000000 45%);
+  opacity: 0.55;
+}
+.scene__sun {
+  top: 22%; left: 30%;
+  background: radial-gradient(circle at 50% 50%, #FFFFFF 4%, var(--scene-sun) 46%, transparent 72%);
+  box-shadow: 0 0 60px 14px color-mix(in oklab, var(--scene-dawn-glow) 50%, transparent);
+  animation-name: sun-rise;
+}
+
+/* Dunes (SVG paths) */
+.scene__dunes-far,
+.scene__dunes-near {
+  position: absolute; left: 0; right: 0; bottom: 0;
+  animation: linear both;
+  animation-timeline: scroll(root block);
+}
+.scene__dunes-far  { height: 34vh; animation-name: parallax-far; }
+.scene__dunes-near { height: 22vh; animation-name: parallax-near; }
+.scene__dunes-far  svg,
+.scene__dunes-near svg { width: 100%; height: 100%; display: block; }
+.scene__dunes-far  svg path { fill: var(--dune-fill); }
+.scene__dunes-near svg path { fill: color-mix(in oklab, var(--dune-fill) 82%, #000 18%); }
+
+/* ── Keyframes ── */
+
+/* Sky-journey — three stops. Dawn resolves at 45% so the bottom half
+   of the page reads as settled. */
+@keyframes sky-journey {
+  0% {
+    --sky-top:     var(--scene-night-zenith);
+    --sky-horizon: var(--scene-night-horizon);
+    --dune-fill:   var(--scene-night-dune);
+    --star-opacity: 1;
+  }
+  45% {
+    --sky-top:     var(--scene-dawn-zenith);
+    --sky-horizon: var(--scene-dawn-horizon);
+    --dune-fill:   var(--scene-dawn-dune);
+    --star-opacity: 0;
+  }
+  100% {
+    --sky-top:     var(--scene-day-zenith);
+    --sky-horizon: var(--scene-day-horizon);
+    --dune-fill:   var(--scene-day-dune);
+    --star-opacity: 0;
+  }
+}
+
+@keyframes moon-set {
+  0%   { transform: translateY(0);    opacity: 1; }
+  48%  { transform: translateY(34vh); opacity: 0; }
+  100% { transform: translateY(34vh); opacity: 0; }
+}
+@keyframes sun-rise {
+  0%   { transform: translateY(40vh); opacity: 0; }
+  46%  { transform: translateY(38vh); opacity: 0; }
+  100% { transform: translateY(-6vh); opacity: 1; }
+}
+
+@keyframes parallax-far  { from { transform: translateY(4vh); } to { transform: translateY(0); } }
+@keyframes parallax-near { from { transform: translateY(8vh); } to { transform: translateY(0); } }
+
+/* ── Fallback: engines without animation-timeline: scroll() ──
+   Optional JS driver writes --sky-progress: 0→1 on :root; without it,
+   we render a fixed mid-scroll appearance (0.5) so the layer still
+   looks intentional. */
+@supports not (animation-timeline: scroll()) {
+  .scene, .scene__moon, .scene__sun,
+  .scene__dunes-far, .scene__dunes-near { animation: none; }
+  .scene__sky {
+    background: linear-gradient(to bottom,
+      color-mix(in oklab, var(--scene-day-zenith)  calc(var(--sky-progress, 0.5) * 100%), var(--scene-night-zenith)) 0%,
+      color-mix(in oklab, var(--scene-day-horizon) calc(var(--sky-progress, 0.5) * 100%), var(--scene-night-horizon)) 80%);
+  }
+  .scene__stars { opacity: calc(1 - var(--sky-progress, 0.5)); }
+  .scene__moon  { opacity: calc(1 - var(--sky-progress, 0.5)); transform: translateY(calc(var(--sky-progress, 0.5) * 34vh)); }
+  .scene__sun   { opacity: var(--sky-progress, 0.5); transform: translateY(calc((1 - var(--sky-progress, 0.5)) * 44vh - 6vh)); }
+}
+
+/* ── Reduced motion: freeze on a calm dawn state ── */
+@media (prefers-reduced-motion: reduce) {
+  .scene { animation: none; }
+  .scene__moon,
+  .scene__sun,
+  .scene__dunes-far,
+  .scene__dunes-near,
+  .scene__stars { animation: none; }
+  .scene__sky {
+    background: linear-gradient(to bottom,
+      var(--scene-dawn-zenith)   0%,
+      var(--scene-dawn-horizon) 78%);
+  }
+  .scene__stars { opacity: 0; }
+  .scene__moon  { display: none; }
+  .scene__sun   { opacity: 1; transform: translateY(-6vh); }
+}

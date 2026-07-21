@@ -1,0 +1,234 @@
+/* ===================================================================
+   Landing — index.html
+   Quiet hero, six features, CTA, footer. The bento scroller is gone.
+   The graph view is the signature elsewhere — this page restrains itself.
+   =================================================================== */
+
+.landing { background: var(--paper); color: var(--ink); min-height: 100vh; }
+
+/* ── Scene-enabled variant ──
+   When the ambient scene backdrop is mounted, the hero sits over deep
+   night sky (scroll = 0%). Elevate text to --scene-star with a soft
+   scrim so it stays legible without competing with the atmosphere. */
+body.has-scene .landing-nav {
+  position: sticky; top: 0; z-index: 5;
+}
+body.has-scene .hero h1,
+body.has-scene .hero .hero-lede {
+  color: var(--scene-star);
+}
+body.has-scene .hero h1 {
+  text-shadow: 0 1px 12px rgba(0, 0, 0, 0.45);
+}
+body.has-scene .hero .hero-lede {
+  color: color-mix(in oklab, var(--scene-star) 88%, transparent);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.35);
+}
+body.has-scene .hero h1 em {
+  color: var(--scene-moon);
+}
+body.has-scene .hero-eyebrow {
+  color: color-mix(in oklab, var(--scene-star) 72%, transparent);
+}
+body.has-scene .hero-eyebrow::before {
+  background: var(--scene-moon);
+}
+/* Slate divider line is invisible on the night sky — brighten it. */
+body.has-scene .hero-rule {
+  background: color-mix(in oklab, var(--scene-star) 20%, transparent);
+}
+body.has-scene .hero-rule::after {
+  background: linear-gradient(90deg, transparent, var(--scene-moon), transparent);
+}
+/* Landing chrome that sits on the sky needs to feel like it belongs. */
+body.has-scene .landing-nav .wordmark,
+body.has-scene .landing-nav a { color: var(--scene-star); }
+body.has-scene .landing-nav .wordmark::after { color: var(--scene-moon); }
+body.has-scene .landing-nav .wordmark .ai { color: var(--scene-moon); }
+body.has-scene .landing-nav .btn-ghost { color: var(--scene-star); border-color: transparent; }
+body.has-scene .landing-nav .btn-ghost:hover {
+  background: color-mix(in oklab, var(--scene-star) 12%, transparent);
+  color: var(--scene-star);
+}
+body.has-scene .landing-nav .btn-primary { background: var(--scene-moon); color: var(--scene-night-mid); border-color: var(--scene-moon); }
+body.has-scene .landing-nav .btn-primary:hover { background: color-mix(in oklab, var(--scene-moon) 85%, #fff 15%); color: var(--scene-night-mid); }
+body.has-scene .landing-footer { background: color-mix(in oklab, var(--paper) 78%, transparent); }
+body.has-scene .about-sheet summary { color: var(--text-muted); }
+
+.landing-nav {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: var(--space-4) var(--space-6);
+  max-width: var(--page-max);
+  margin: 0 auto;
+}
+.landing-nav .nav-actions { display: inline-flex; gap: var(--space-2); }
+
+.landing-shell {
+  max-width: 1024px;
+  margin: 0 auto;
+  padding: 0 var(--space-6) var(--space-8);
+}
+
+/* Hero ------------------------------------------------------------- */
+
+.hero {
+  padding: var(--space-8) 0 var(--space-8);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+}
+.hero-eyebrow {
+  font: 500 var(--t-12)/1 var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  display: inline-flex; align-items: center; gap: 8px;
+}
+.hero-eyebrow::before {
+  content: "";
+  width: 24px; height: 1px; background: var(--accent);
+  display: inline-block;
+}
+.hero h1 {
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: clamp(36px, 5.5vw, 60px);
+  line-height: 1.05;
+  letter-spacing: -0.018em;
+  margin: 0;
+  color: var(--ink);
+  max-width: 18ch;
+}
+.hero h1 em {
+  font-style: italic;
+  color: var(--accent);
+  font-weight: 500;
+}
+.hero-lede {
+  max-width: 56ch;
+  font-size: var(--t-18);
+  line-height: 1.55;
+  color: var(--text-2);
+  margin: var(--space-2) 0 0;
+}
+.hero-actions { margin-top: var(--space-4); display: flex; gap: var(--space-2); flex-wrap: wrap; }
+
+/* Calm divider — the single intentional motion moment on this page */
+.hero-rule {
+  display: block;
+  height: 1px; width: 100%;
+  background: var(--border);
+  margin: var(--space-8) 0;
+  position: relative;
+  overflow: hidden;
+}
+.hero-rule::after {
+  content: "";
+  position: absolute; left: 0; top: 0; height: 100%;
+  width: 25%;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  transform: translateX(-100%);
+  animation: rule-draw var(--d-slow) var(--ease-soft) 200ms forwards;
+}
+@keyframes rule-draw {
+  to { transform: translateX(400%); }
+}
+
+/* Features grid ---------------------------------------------------- */
+
+.features {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: var(--space-4);
+}
+.feature {
+  display: flex; flex-direction: column; gap: 6px;
+  padding: var(--space-6);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  transition: border-color var(--d-fast) var(--ease-soft);
+}
+.feature:hover { border-color: var(--border-strong); }
+.feature .feature-eyebrow {
+  font: 500 var(--t-12)/1 var(--font-mono);
+  color: var(--text-muted);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  margin-bottom: var(--space-2);
+}
+.feature h3 {
+  font: 500 var(--t-16)/1.3 var(--font-ui);
+  margin: 0;
+  letter-spacing: 0;
+}
+.feature p {
+  margin: 6px 0 0;
+  font-size: var(--t-14);
+  color: var(--text-2);
+  line-height: 1.55;
+}
+
+/* CTA --------------------------------------------------------------- */
+
+.cta-band {
+  margin: var(--space-8) 0;
+  padding: var(--space-8) var(--space-6);
+  background: var(--accent-tint);
+  border: 1px solid var(--accent-tint);
+  border-radius: var(--radius-card);
+  display: flex; align-items: center; justify-content: space-between;
+  gap: var(--space-6);
+  flex-wrap: wrap;
+}
+.cta-band .cta-copy h2 {
+  font-family: var(--font-display);
+  font-weight: 500;
+  color: var(--accent);
+  margin: 0 0 4px;
+  font-size: var(--t-22);
+}
+.cta-band .cta-copy p { margin: 0; color: var(--accent); opacity: 0.85; }
+
+/* Footer ------------------------------------------------------------ */
+
+.landing-footer {
+  border-top: 1px solid var(--border);
+  padding: var(--space-6);
+  margin-top: var(--space-8);
+}
+.landing-footer-inner {
+  max-width: var(--page-max);
+  margin: 0 auto;
+  display: flex; justify-content: space-between; align-items: center; gap: var(--space-4);
+  flex-wrap: wrap;
+  font-size: var(--t-13);
+  color: var(--text-muted);
+}
+.landing-footer a { color: var(--text-2); }
+.landing-footer a:hover { color: var(--accent); }
+
+/* About sheet (off-page until expanded) */
+.about-sheet {
+  display: grid;
+  grid-template-columns: 200px 1fr;
+  gap: var(--space-6);
+  align-items: start;
+  padding: var(--space-6);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  margin: var(--space-6) 0;
+}
+.about-sheet img {
+  width: 100%; aspect-ratio: 1 / 1; object-fit: cover;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+}
+.about-sheet h2 { margin: 0 0 var(--space-2); font-family: var(--font-display); font-weight: 500; }
+.about-sheet p { margin: 0; }
+
+@media (max-width: 720px) {
+  .about-sheet { grid-template-columns: 1fr; }
+  .cta-band { flex-direction: column; align-items: flex-start; text-align: left; }
+}

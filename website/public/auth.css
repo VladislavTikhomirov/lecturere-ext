@@ -1,0 +1,117 @@
+/* ===================================================================
+   Auth pages — login / register / forgot-password
+   First impression. Stripped to fewest fields, warm one-line copy.
+   =================================================================== */
+
+body.auth-page {
+  min-height: 100vh;
+  background: var(--paper);
+  display: block;
+}
+
+/* Scene-enabled variant — auth pages start at scroll 0 (night), and
+   because they don't scroll far the sky stays cool throughout. Wordmark
+   and menu row bump to --scene-star; the auth card itself stays fully
+   opaque so the form is unambiguously legible. */
+body.has-scene.auth-page { background: transparent; }
+body.has-scene .auth-shell .wordmark { color: var(--scene-star); }
+body.has-scene .auth-shell .wordmark::after { color: var(--scene-moon); }
+body.has-scene .auth-shell .wordmark .ai { color: var(--scene-moon); }
+body.has-scene .auth-shell .btn-ghost { color: var(--scene-star); border-color: transparent; }
+body.has-scene .auth-shell .btn-ghost:hover { background: color-mix(in oklab, var(--scene-star) 12%, transparent); }
+body.has-scene .auth-card {
+  /* Opaque card + generous shadow so it lifts off the sky. */
+  background: var(--card);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+}
+body.has-scene .auth-foot { color: color-mix(in oklab, var(--scene-star) 70%, transparent); }
+body.has-scene .auth-foot a { color: color-mix(in oklab, var(--scene-star) 88%, transparent); }
+
+.auth-shell {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  min-height: 100vh;
+  padding: var(--space-6);
+  max-width: 1024px;
+  margin: 0 auto;
+}
+
+.auth-shell .auth-top {
+  display: flex; align-items: center; justify-content: space-between;
+  width: 100%;
+  /* Pin the header to the viewport top so the wordmark and back link
+     stay visible while the card and footer scroll under it. */
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  padding: var(--space-3) 0;
+  /* Base background — the has-scene rule overrides this with a
+     translucent, blurred variant so the sky bleeds through. */
+  background: color-mix(in oklab, var(--paper) 94%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.auth-card {
+  margin: var(--space-8) auto;
+  width: 100%;
+  max-width: 380px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  padding: var(--space-8);
+}
+.auth-card h1 {
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: var(--t-22);
+  letter-spacing: -0.005em;
+  margin: 0 0 6px;
+}
+.auth-card .auth-lede {
+  font-size: var(--t-14);
+  color: var(--text-2);
+  margin: 0 0 var(--space-6);
+}
+
+.auth-card form .btn-primary { width: 100%; padding: 12px 16px; }
+
+.auth-meta {
+  margin-top: var(--space-4);
+  text-align: center;
+  font-size: var(--t-13);
+  color: var(--text-2);
+}
+.auth-meta a { font-weight: 500; }
+
+.auth-foot {
+  max-width: var(--page-max); margin: 0 auto; width: 100%;
+  font-size: var(--t-12); color: var(--text-muted);
+  display: flex; justify-content: space-between;
+}
+
+/* OTP / verification — 6 boxes for codes */
+.otp-row { display: flex; gap: var(--space-2); justify-content: space-between; }
+.otp-row input {
+  width: 44px; height: 52px;
+  text-align: center;
+  font: 500 var(--t-22)/1 var(--font-mono);
+  padding: 0;
+}
+
+.field-help {
+  font-size: var(--t-12);
+  color: var(--text-muted);
+  margin-top: 4px;
+}
+
+/* Inline error / success messages near a form */
+.form-msg {
+  font-size: var(--t-13);
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  margin-bottom: var(--space-3);
+  border: 1px solid;
+}
+.form-msg-error   { background: var(--danger-tint);  color: var(--danger);  border-color: var(--danger-tint); }
+.form-msg-success { background: var(--success-tint); color: var(--success); border-color: var(--success-tint); }

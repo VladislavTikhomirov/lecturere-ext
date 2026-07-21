@@ -42,6 +42,7 @@ class LLMProvider(ABC):
         json_mode: bool = False,
         images: Optional[List[str]] = None,
         timeout: Optional[float] = None,
+        max_tokens: Optional[int] = None,
     ) -> str:
         """Return the full response as a single string."""
 
@@ -52,6 +53,7 @@ class LLMProvider(ABC):
         *,
         images: Optional[List[str]] = None,
         timeout: Optional[float] = None,
+        max_tokens: Optional[int] = None,
     ) -> Iterator[str]:
         """Yield response tokens/text fragments as they arrive."""
 
@@ -62,6 +64,7 @@ class LLMProvider(ABC):
         json_mode: bool = False,
         images: Optional[List[str]] = None,
         timeout: Optional[float] = None,
+        max_tokens: Optional[int] = None,
     ) -> str:
         """Async wrapper — defaults to running ``generate`` in a thread."""
         import asyncio
@@ -72,6 +75,7 @@ class LLMProvider(ABC):
             json_mode=json_mode,
             images=images,
             timeout=timeout,
+            max_tokens=max_tokens,
         )
 
     async def agenerate_stream(
@@ -80,11 +84,14 @@ class LLMProvider(ABC):
         *,
         images: Optional[List[str]] = None,
         timeout: Optional[float] = None,
+        max_tokens: Optional[int] = None,
     ) -> AsyncIterator[str]:
         """Async streaming wrapper — pulls each chunk via ``asyncio.to_thread``."""
         import asyncio
 
-        it = self.generate_stream(prompt, images=images, timeout=timeout)
+        it = self.generate_stream(
+            prompt, images=images, timeout=timeout, max_tokens=max_tokens,
+        )
 
         def _next():
             try:

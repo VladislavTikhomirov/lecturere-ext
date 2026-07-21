@@ -3,40 +3,48 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Login - Lecturer</title>
-    <link rel="stylesheet" href="modern.css">
+    <title>Log in — Lecturer.AI</title>
+    <link rel="stylesheet" href="tokens.css">
+    <link rel="stylesheet" href="app.css">
+    <link rel="stylesheet" href="auth.css">
+    <link rel="stylesheet" href="scene.css">
 </head>
-<body>
-    <div class="bg-shape shape1"></div>
-    <div class="bg-shape shape2"></div>
-
-    <nav class="nav">
-        <a href="/">Lecturer.AI</a>
-        <div>
-            <a href="/register">Register</a>
+<body class="auth-page has-scene">
+    <div class="auth-shell">
+        <div class="auth-top">
+            <a href="/" class="wordmark">Lecturer<span class="ai">AI</span></a>
+            <a href="/register" class="btn btn-ghost btn-sm">Create account</a>
         </div>
-    </nav>
 
-    <div class="main-content">
-        <div class="form-container">
-            <h2>Welcome Back</h2>
-            <form id="login-form" class="form-group">
-                <label for="email">Email</label>
-                <input type="email" id="email" name="email" placeholder="you@university.edu" required>
-                <label for="password">Password</label>
-                <input type="password" id="password" name="password" placeholder="Enter your password" required>
-                <button type="submit" class="btn btn-accent">Sign In</button>
-                <div class="secondary-action">
-                    <a href="/forgot-password">Forgot Password?</a>
+        <section class="auth-card">
+            <h1>Welcome back</h1>
+            <p class="auth-lede">Pick up where you left off with your subjects.</p>
+
+            <form id="login-form" autocomplete="on">
+                <div class="form-row">
+                    <label for="email">Email</label>
+                    <input type="email" id="email" name="email" placeholder="you@university.edu" autocomplete="email" required>
                 </div>
+                <div class="form-row">
+                    <label for="password">Password</label>
+                    <input type="password" id="password" name="password" autocomplete="current-password" required>
+                    <div class="field-help"><a href="/forgot-password">Forgot your password?</a></div>
+                </div>
+                <button type="submit" class="btn btn-primary">Log in</button>
             </form>
+
+            <div class="auth-meta">
+                New here? <a href="/register">Create an account</a>
+            </div>
+        </section>
+
+        <div class="auth-foot">
+            <span>© 2026 Lecturer.AI</span>
+            <a href="/">Home</a>
         </div>
     </div>
 
-    <footer class="footer">
-        <p>&copy; 2026 Lecturer. All rights reserved.</p>
-    </footer>
-
     <script src="login.js"></script>
+    <script src="scene.js"></script>
 </body>
 </html>

@@ -61,6 +61,9 @@ class CloudProvider(LLMProvider):
         content.append({"type": "text", "text": prompt})
         return content
 
+    def _resolved_max_tokens(self, max_tokens: Optional[int]) -> int:
+        return int(max_tokens) if max_tokens is not None else self._max_tokens
+
     def generate(
         self,
         prompt: str,
@@ -68,6 +71,7 @@ class CloudProvider(LLMProvider):
         json_mode: bool = False,
         images: Optional[List[str]] = None,
         timeout: Optional[float] = None,
+        max_tokens: Optional[int] = None,
     ) -> str:
         final_prompt = (
             "Respond ONLY with a single valid JSON object. No prose.\n\n" + prompt
@@ -77,7 +81,7 @@ class CloudProvider(LLMProvider):
         try:
             resp = self._client.messages.create(
                 model=self.model,
-                max_tokens=self._max_tokens,
+                max_tokens=self._resolved_max_tokens(max_tokens),
                 messages=[{"role": "user", "content": self._content(final_prompt, images)}],
                 timeout=timeout,
             )
@@ -93,11 +97,12 @@ class CloudProvider(LLMProvider):
         *,
         images: Optional[List[str]] = None,
         timeout: Optional[float] = None,
+        max_tokens: Optional[int] = None,
     ) -> Iterator[str]:
         try:
             with self._client.messages.stream(
                 model=self.model,
-                max_tokens=self._max_tokens,
+                max_tokens=self._resolved_max_tokens(max_tokens),
                 messages=[{"role": "user", "content": self._content(prompt, images)}],
                 timeout=timeout,
             ) as stream:

@@ -3,130 +3,91 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Admin - Lecturer</title>
-    <link rel="stylesheet" href="modern.css">
+    <title>Admin — Lecturer.AI</title>
+    <meta name="lecturer-mode" content="local:gemma3:12b">
+    <link rel="stylesheet" href="tokens.css">
+    <link rel="stylesheet" href="app.css">
     <style>
-        .admin-container { max-width: 900px; margin: 2rem auto; padding: 0 1rem; position: relative; z-index: 1; }
-        .admin-section {
-            margin-bottom: 1.5rem;
-            padding: 1.75rem;
-            border: 1px solid var(--border-color);
-            border-radius: var(--radius-lg);
-            background: var(--card-bg);
-            transition: border-color var(--transition-fast);
-        }
-        .admin-section:hover { border-color: var(--border-hover); }
-        .admin-section h2 {
-            margin: 0 0 0.5rem;
-            font-size: 1.1rem;
-            font-weight: 600;
-        }
-        .admin-section p { font-size: 0.9rem; margin-bottom: 1rem; }
-        .admin-row { display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; }
-        .admin-row select {
-            padding: 0.6rem 1rem;
-            border-radius: var(--radius-sm);
-            border: 1px solid var(--border-color);
-            background: var(--surface-bg);
-            color: var(--primary-text);
-            font-family: inherit;
-            font-size: 0.9rem;
-            cursor: pointer;
-            transition: all var(--transition-fast);
-            min-width: 200px;
-        }
-        .admin-row select:focus {
-            outline: none;
-            border-color: var(--accent);
-            box-shadow: 0 0 0 3px var(--accent-subtle);
-        }
-        .admin-row button {
-            padding: 0.6rem 1.25rem;
-            border-radius: var(--radius-sm);
-            border: 1px solid var(--border-color);
-            background: var(--surface-bg);
-            color: var(--primary-text);
-            font-family: inherit;
-            font-size: 0.85rem;
-            font-weight: 500;
-            cursor: pointer;
-            transition: all var(--transition-fast);
-        }
-        .admin-row button:hover {
-            background: var(--accent-subtle);
-            border-color: var(--accent-border);
-            color: var(--accent-hover);
-        }
-        #result-area {
-            white-space: pre-wrap;
-            font-family: 'SF Mono', 'Fira Code', monospace;
-            font-size: 0.8rem;
-            max-height: 400px;
-            overflow-y: auto;
-            padding: 1.25rem;
-            border-radius: var(--radius-md);
-            background: var(--surface-bg);
-            border: 1px solid var(--border-color);
-            color: var(--secondary-text);
-            line-height: 1.5;
-        }
+      .admin-main { padding: var(--space-8) var(--space-6); overflow-y: auto; }
+      .admin-inner { max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: var(--space-4); }
+      .admin-inner h1 { font-family: var(--font-display); font-weight: 500; letter-spacing: -0.01em; font-size: var(--t-28); margin: 0; }
+      .admin-inner .subtitle { color: var(--text-2); margin: 0 0 var(--space-4); }
+      .admin-section { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-card); padding: var(--space-6); }
+      .admin-section h2 { font: 500 var(--t-16)/1.2 var(--font-ui); margin: 0 0 4px; }
+      .admin-section p { font-size: var(--t-13); color: var(--text-2); margin: 0 0 var(--space-3); }
+      .admin-row { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; }
+      .admin-row select { width: auto; min-width: 240px; }
+      #result-area {
+        font-family: var(--font-mono); font-size: var(--t-12);
+        background: var(--panel); border: 1px solid var(--border);
+        border-radius: var(--radius); padding: var(--space-3);
+        color: var(--text-2); max-height: 320px; overflow: auto;
+        white-space: pre-wrap;
+      }
     </style>
 </head>
 <body>
-    <nav class="nav">
-        <a href="/">Lecturer.AI</a>
-        <div>
-            <a href="/subjects">Subjects</a>
-            <a href="/graph">Graph</a>
-            <a href="/account">Account</a>
-            <a href="#" id="logout-button">Logout</a>
+    <div class="shell" id="shell-root"></div>
+
+    <template id="tpl-main">
+      <div class="admin-main">
+        <div class="admin-inner">
+          <div>
+            <span class="utility">Administration</span>
+            <h1 style="margin-top:6px">Admin</h1>
+            <p class="subtitle">Maintenance actions and feedback summaries per subject.</p>
+          </div>
+
+          <section class="admin-section">
+            <h2>Subject</h2>
+            <p>Everything below applies to whichever subject is picked here.</p>
+            <div class="admin-row">
+              <select id="subject-select"><option value="">Loading…</option></select>
+            </div>
+          </section>
+
+          <section class="admin-section">
+            <h2>Graph maintenance</h2>
+            <p>Rebuild community detection and refresh summaries for the selected subject.</p>
+            <div class="admin-row">
+              <button class="btn" id="btn-maintenance">Run maintenance</button>
+            </div>
+          </section>
+
+          <section class="admin-section">
+            <h2>Cache</h2>
+            <p>Semantic answer cache lives in the same LanceDB directory as the subject.</p>
+            <div class="admin-row">
+              <button class="btn" id="btn-evict">Evict expired</button>
+              <button class="btn" id="btn-invalidate">Invalidate all</button>
+            </div>
+          </section>
+
+          <section class="admin-section">
+            <h2>Feedback</h2>
+            <p>Ratings, distributions, and low-rated queries from the feedback loop.</p>
+            <div class="admin-row">
+              <button class="btn" id="btn-feedback">Load feedback</button>
+            </div>
+          </section>
+
+          <section class="admin-section">
+            <h2>Result</h2>
+            <div id="result-area">Select a subject and run an action.</div>
+          </section>
         </div>
-    </nav>
+      </div>
+    </template>
 
-    <div class="main-content">
-        <div class="admin-container">
-            <div class="section-header" style="text-align: left; margin-bottom: 2rem;">
-                <span class="utility-text">Administration</span>
-                <h1 style="font-size: 1.8rem; margin: 0.5rem 0;">Admin Panel</h1>
-            </div>
-
-            <div class="admin-section">
-                <h2>Select Subject</h2>
-                <div class="admin-row">
-                    <select id="subject-select"><option value="">Loading...</option></select>
-                </div>
-            </div>
-
-            <div class="admin-section">
-                <h2>Graph Maintenance</h2>
-                <p>Rebuild community detection and summaries for the selected subject.</p>
-                <div class="admin-row">
-                    <button id="btn-maintenance">Run Maintenance</button>
-                </div>
-            </div>
-
-            <div class="admin-section">
-                <h2>Cache Management</h2>
-                <div class="admin-row">
-                    <button id="btn-evict">Evict Expired</button>
-                    <button id="btn-invalidate">Invalidate All</button>
-                </div>
-            </div>
-
-            <div class="admin-section">
-                <h2>Feedback Summary</h2>
-                <div class="admin-row">
-                    <button id="btn-feedback">Load Feedback</button>
-                </div>
-            </div>
-
-            <div class="admin-section">
-                <h2>Result</h2>
-                <div id="result-area">Select a subject and run an action.</div>
-            </div>
-        </div>
-    </div>
-
+    <script src="shell.js"></script>
+    <script>
+      Shell.mount({
+        activeView: 'account',
+        userName: 'Vlad',
+        showSubjects: false,
+        mainSlotHtml: document.getElementById('tpl-main').innerHTML,
+      });
+    </script>
     <script src="admin.js"></script>
     <script src="script.js"></script>
 </body>

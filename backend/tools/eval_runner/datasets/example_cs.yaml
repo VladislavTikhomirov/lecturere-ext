@@ -1,0 +1,46 @@
+# Example dataset — Computer Science subject.
+#
+# Replace `subject_id`, `expected_sources` (must match the `source` column in
+# LanceDB / filename of the uploaded docs for that subject), and tighten
+# `expected_answer` to match the canonical answer YOU want the system to give
+# a student. Treat thresholds as a floor, not a target.
+#
+# Run with:
+#   python -m tools.eval_runner --dataset example_cs --subject-override <real-id>
+
+- name: "list-vs-tuple"
+  query: "What's the difference between a list and a tuple in Python?"
+  subject_id: 1
+  subject_name: "Computer Science"
+  expected_tier: SIMPLE
+  expected_sources:
+    - "python_basics.pdf"
+  expected_answer: >
+    A list is mutable and uses square brackets; a tuple is immutable and uses
+    parentheses. Tuples are typically used for fixed collections and are
+    hashable so they can be dict keys.
+
+- name: "explain-gradient-descent"
+  query: "Explain how gradient descent minimises the loss function."
+  subject_id: 1
+  subject_name: "Computer Science"
+  expected_tier: MODERATE
+  expected_sources:
+    - "deep_learning_notes.pdf"
+  expected_answer: >
+    Gradient descent updates parameters in the direction opposite the
+    gradient of the loss with respect to those parameters, scaled by a
+    learning rate. Repeated steps converge towards a local minimum.
+
+- name: "compare-cnn-rnn"
+  query: "Compare convolutional and recurrent neural networks for sequence modelling."
+  subject_id: 1
+  subject_name: "Computer Science"
+  expected_tier: COMPLEX
+  expected_sources:
+    - "deep_learning_notes.pdf"
+  expected_answer: >
+    CNNs apply local convolutional filters and excel at spatial locality but
+    lose long-range temporal dependencies without dilation or stacking. RNNs
+    (and their LSTM/GRU variants) propagate state through time and capture
+    longer dependencies but train slower and are harder to parallelise.

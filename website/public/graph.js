@@ -5,12 +5,34 @@
 (function () {
     'use strict';
 
-    // Community color palette (12 distinct colors, violet-first)
-    const PALETTE = [
-        '#7c6aef', '#c06af0', '#6ae0f0', '#6af08a', '#f0c06a',
-        '#f06a8a', '#6a8af0', '#b0f06a', '#f06ad0', '#6af0d0',
-        '#f09a6a', '#a06af0',
-    ];
+    // Palette + chrome colours resolved live from tokens.css so the graph
+    // automatically re-tints in dark mode and stays in the design system.
+    function tokens() {
+        const style = getComputedStyle(document.documentElement);
+        function v(name, fallback) { return (style.getPropertyValue(name).trim() || fallback); }
+        const palette = [];
+        for (let i = 1; i <= 10; i++) {
+            const c = v('--g' + i, '');
+            if (c) palette.push(c);
+        }
+        if (palette.length === 0) {
+            palette.push('#4E7CA8', '#6E9A6B', '#C08457', '#8A5A78', '#4F938C',
+                         '#C0A24E', '#C07A7A', '#6B6CA8', '#8A9255', '#A8624C');
+        }
+        return {
+            palette: palette,
+            ink: v('--ink', '#232019'),
+            paper: v('--paper', '#F7F3EC'),
+            borderStrong: v('--border-strong', '#D4C9B5'),
+            accent: v('--accent', '#3F6BA3'),
+        };
+    }
+    let TOK = tokens();
+    const PALETTE = TOK.palette;
+    // Re-read tokens when the theme changes (data-theme mutation).
+    new MutationObserver(function () { TOK = tokens(); }).observe(
+        document.documentElement, { attributes: true, attributeFilter: ['data-theme'] }
+    );
 
     // ─── DOM refs ───
     const canvas = document.getElementById('graph-canvas');
@@ -209,15 +231,15 @@
             if (!src || !tgt) return;
 
             const isHighlighted = selectedNode && (src.id === selectedNode.id || tgt.id === selectedNode.id);
-            ctx.strokeStyle = isHighlighted
-                ? 'rgba(124, 106, 239, 0.5)'
-                : 'rgba(255, 255, 255, 0.06)';
+            ctx.strokeStyle = isHighlighted ? TOK.accent : TOK.borderStrong;
+            ctx.globalAlpha = isHighlighted ? 0.7 : 0.35;
             ctx.lineWidth = isHighlighted ? 1.5 / transform.scale : 0.5 / transform.scale;
             ctx.beginPath();
             ctx.moveTo(src.x, src.y);
             ctx.lineTo(tgt.x, tgt.y);
             ctx.stroke();
         });
+        ctx.globalAlpha = 1;
 
         // Nodes
         nodes.forEach(n => {
@@ -230,18 +252,18 @@
 
             ctx.beginPath();
             ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
-            ctx.fillStyle = dimmed ? 'rgba(82, 82, 91, 0.3)' : color;
-            ctx.globalAlpha = dimmed ? 0.3 : 1;
+            ctx.fillStyle = dimmed ? TOK.borderStrong : color;
+            ctx.globalAlpha = dimmed ? 0.35 : 1;
             ctx.fill();
 
             if (isHovered || isSelected) {
-                ctx.strokeStyle = '#fff';
+                ctx.strokeStyle = TOK.paper;
                 ctx.lineWidth = 2 / transform.scale;
                 ctx.stroke();
 
-                // Glow
+                // Subtle halo — matches node hue, keeps intensity in the graph tier
                 ctx.shadowColor = color;
-                ctx.shadowBlur = 12 / transform.scale;
+                ctx.shadowBlur = 10 / transform.scale;
                 ctx.beginPath();
                 ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
                 ctx.fill();
@@ -253,8 +275,8 @@
             // Labels for larger or hovered/selected nodes
             if (r > 6 || isHovered || isSelected) {
                 const fontSize = Math.max(8, Math.min(12, r * 1.2)) / transform.scale;
-                ctx.font = `500 ${fontSize}px Inter, sans-serif`;
-                ctx.fillStyle = dimmed ? 'rgba(255,255,255,0.15)' : 'rgba(240,240,243,0.85)';
+                ctx.font = `500 ${fontSize}px "IBM Plex Mono", ui-monospace, monospace`;
+                ctx.fillStyle = dimmed ? TOK.borderStrong : TOK.ink;
                 ctx.textAlign = 'center';
                 ctx.textBaseline = 'top';
                 ctx.fillText(n.label, n.x, n.y + r + 3 / transform.scale);
